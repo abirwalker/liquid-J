@@ -70,6 +70,16 @@ final class JavaSyntax {
         return spans.create();
     }
 
+    /** Start and end of every comment, string, text block and char literal, in order. */
+    static List<int[]> commentsAndLiterals(String code) {
+        List<int[]> ranges = new ArrayList<>();
+        Matcher match = COMMENTS_AND_LITERALS.matcher(code);
+        while (match.find()) {
+            ranges.add(new int[] {match.start(), match.end()});
+        }
+        return ranges;
+    }
+
     /** Replaces comments, strings and chars with spaces, keeping every offset and newline. */
     static String maskCommentsAndLiterals(String code) {
         StringBuilder masked = new StringBuilder(code);

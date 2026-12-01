@@ -7,15 +7,18 @@ import java.io.OutputStreamWriter;
 import java.io.Reader;
 import java.io.Writer;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import java.util.stream.Stream;
 
 /**
  * Compiles a project with javac and runs one class with java, both as child processes.
@@ -23,11 +26,13 @@ import java.util.stream.Stream;
  */
 final class JavaRunner {
 
-    enum Channel { OUT, ERR, INFO }
+    /** Lines the IDE writes about the build or the run, everything javac prints, and the program's own streams. */
+    enum Channel { BUILD_INFO, COMPILER, RUN_INFO, OUT, ERR }
 
     enum Status { COMPILED, RAN, COMPILE_FAILED, STOPPED, FAILED_TO_START }
 
-    record Diagnostic(Path file, int line, boolean error, String message) {}
+    /** line is 1-based; column is 1-based, or 0 when javac did not point at one. */
+    record Diagnostic(Path file, int line, int column, boolean error, String message) {}
 
     record Result(Status status, int exitCode, long compileMillis, List<Diagnostic> diagnostics, String message) {}
 
@@ -91,6 +96,19 @@ final class JavaRunner {
         }
     }
 
+    /**
+     * Dot-files and out/ (the IDE's compiled classes) are not part of the project: Files does not show
+     * them and the build does not compile them. Everything else is, so what you see is what gets built.
+     */
+    static boolean isProjectFile(Path path) {
+        Path name = path.getFileName();
+        if (name == null) {
+            return true;
+        }
+        return !name.toString().startsWith(".") && !(name.toString().equals("out") && Files.isDirectory(path));
+    }
+
+    /** Where New Java File puts files and where package names start: src/ when the project has one. */
     static Path sourceRoot(Path projectDir) {
         Path src = projectDir.resolve("src");
         return Files.isDirectory(src) ? src : projectDir;
@@ -134,14 +152,14 @@ final class JavaRunner {
         try {
             List<Path> sources = javaFiles(projectDir);
             if (sources.isEmpty()) {
-                return failedToStart("No .java files found in " + sourceRoot(projectDir) + ".");
+                return failedToStart("No .java files found in " + projectDir + ".");
             }
             Files.createDirectories(outDir);
 
             List<String> javac = new ArrayList<>(List.of(tool("javac"), "-encoding", "UTF-8",
                     "-J-Dstdout.encoding=UTF-8", "-J-Dstderr.encoding=UTF-8", "-d", "out"));
             sources.forEach(source -> javac.add(projectDir.relativize(source).toString()));
-            listener.output(Channel.INFO, "javac -d out (" + plural(sources.size(), "file") + ")\n");
+            listener.output(Channel.BUILD_INFO, "javac -d out (" + plural(sources.size(), "file") + ")\n");
 
             long started = System.nanoTime();
             StringBuilder compilerText = new StringBuilder();
@@ -159,7 +177,7 @@ final class JavaRunner {
                 return new Result(Status.COMPILED, 0, compileMillis, diagnostics, null);
             }
 
-            listener.output(Channel.INFO, "java -cp out " + mainClass + "\n");
+            listener.output(Channel.RUN_INFO, "java -cp out " + mainClass + "\n");
             List<String> java = List.of(tool("java"), "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8",
                     "-cp", "out", mainClass);
             int exitCode = runProcess(java, projectDir, listener, null, true);
@@ -176,7 +194,7 @@ final class JavaRunner {
     }
 
     private int runProcess(List<String> command, Path workingDir, Listener listener,
-                           StringBuilder capture, boolean acceptsInput) throws IOException, InterruptedException {
+                           StringBuilder capture, boolean program) throws IOException, InterruptedException {
         Process started;
         try {
             started = new ProcessBuilder(command).directory(workingDir.toFile()).start();
@@ -189,11 +207,11 @@ final class JavaRunner {
             // stop() ran between the stopRequested check and process creation.
             started.destroyForcibly();
         }
-        if (acceptsInput) {
+        if (program) {
             programInput = new OutputStreamWriter(started.getOutputStream(), StandardCharsets.UTF_8);
         }
-        Thread out = pump(started.getInputStream(), Channel.OUT, listener, capture);
-        Thread err = pump(started.getErrorStream(), Channel.ERR, listener, capture);
+        Thread out = pump(started.getInputStream(), program ? Channel.OUT : Channel.COMPILER, listener, capture);
+        Thread err = pump(started.getErrorStream(), program ? Channel.ERR : Channel.COMPILER, listener, capture);
         try {
             int exitCode = started.waitFor();
             out.join();
@@ -232,15 +250,31 @@ final class JavaRunner {
         return reader;
     }
 
-    private static List<Path> javaFiles(Path projectDir) throws IOException {
-        Path outDir = projectDir.resolve("out");
-        try (Stream<Path> walk = Files.walk(sourceRoot(projectDir))) {
-            return walk.filter(path -> !path.startsWith(outDir))
-                    .filter(path -> path.getFileName().toString().endsWith(".java"))
-                    .filter(Files::isRegularFile)
-                    .sorted()
-                    .toList();
-        }
+    /** Every .java file that Files shows, in or outside src/. Hidden folders and out/ are not entered. */
+    static List<Path> javaFiles(Path projectDir) throws IOException {
+        List<Path> found = new ArrayList<>();
+        Files.walkFileTree(projectDir, new SimpleFileVisitor<>() {
+            @Override
+            public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attributes) {
+                return dir.equals(projectDir) || isProjectFile(dir) ? FileVisitResult.CONTINUE : FileVisitResult.SKIP_SUBTREE;
+            }
+
+            @Override
+            public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) {
+                if (attributes.isRegularFile() && isProjectFile(file) && file.getFileName().toString().endsWith(".java")) {
+                    found.add(file);
+                }
+                return FileVisitResult.CONTINUE;
+            }
+
+            @Override
+            public FileVisitResult visitFileFailed(Path file, IOException e) {
+                // A folder that cannot be read is left out of the build, as it is left out of Files.
+                return FileVisitResult.CONTINUE;
+            }
+        });
+        Collections.sort(found);
+        return found;
     }
 
     private static List<Diagnostic> parseDiagnostics(String compilerText, Path projectDir) {
@@ -250,10 +284,25 @@ final class JavaRunner {
             diagnostics.add(new Diagnostic(
                     projectDir.resolve(match.group(1).trim()).normalize(),
                     Integer.parseInt(match.group(2)),
+                    caretColumn(compilerText, match.end()),
                     match.group(3).equals("error"),
                     match.group(4).trim()));
         }
         return diagnostics;
+    }
+
+    /**
+     * javac prints the source line and then a line with "^" under the error. It copies the source's
+     * tabs into that line, so the caret's index is the column in the source line. 0 when there is none.
+     */
+    private static int caretColumn(String compilerText, int headerEnd) {
+        List<String> next = compilerText.substring(headerEnd).lines().skip(1).limit(2).toList();
+        if (next.size() < 2) {
+            return 0;
+        }
+        String caretLine = next.get(1);
+        int caret = caretLine.indexOf('^');
+        return caret >= 0 && caretLine.substring(0, caret).isBlank() ? caret + 1 : 0;
     }
 
     /** Prefers the javac/java next to the JVM running the IDE, then falls back to PATH. */

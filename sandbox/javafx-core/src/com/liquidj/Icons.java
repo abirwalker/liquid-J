@@ -3,12 +3,18 @@ package com.liquidj;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
+import javafx.geometry.Insets;
+import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.control.Label;
+import javafx.scene.control.TextField;
+import javafx.scene.layout.StackPane;
 import javafx.scene.shape.SVGPath;
 
 /** Small vector icons drawn in a 14x14 box. Colours come from the stylesheet. */
 final class Icons {
+
+    private static final String TRIANGLE = "M7,1.5 L12.8,12 H1.2 Z M7,5.5 V8.5 M7,10 V10.5";
 
     private Icons() {
     }
@@ -45,8 +51,67 @@ final class Icons {
         return stroked("M1.5,2.5 H12.5 V11.5 H1.5 Z M5,2.5 V11.5");
     }
 
+    static Node back() {
+        return stroked("M8.5,3 L4.5,7 L8.5,11");
+    }
+
+    static Node forward() {
+        return stroked("M5.5,3 L9.5,7 L5.5,11");
+    }
+
+    /** Outline triangle for the Issues navigator tab; warning() is the same shape in the warning colour. */
+    static Node issues() {
+        return stroked(TRIANGLE);
+    }
+
+    /** A branch: three dots joined by two lines, for Source Control. */
+    static Node branch() {
+        return stroked("M5.5,2.8 A1.5,1.5 0 1,1 2.5,2.8 A1.5,1.5 0 1,1 5.5,2.8 Z"
+                + " M5.5,11.2 A1.5,1.5 0 1,1 2.5,11.2 A1.5,1.5 0 1,1 5.5,11.2 Z"
+                + " M11.5,4 A1.5,1.5 0 1,1 8.5,4 A1.5,1.5 0 1,1 11.5,4 Z"
+                + " M4,4.3 V9.7 M10,5.5 C10,8 4,7.5 4,9.7");
+    }
+
+    static Node terminal() {
+        return stroked("M2,3.5 L5.5,7 L2,10.5 M7,11 H12");
+    }
+
+    static Node rerun() {
+        return stroked("M11.5,7 A4.5,4.5 0 1,1 10.2,3.8 M10.5,1.5 V4 H8");
+    }
+
+    static Node trash() {
+        return stroked("M2.5,3.5 H11.5 M5.5,3.5 V2 H8.5 V3.5 M3.5,3.5 L4.2,12 H9.8 L10.5,3.5");
+    }
+
+    /** Three shortening lines, for the filter fields. */
+    static Node filter() {
+        SVGPath icon = stroked("M2.5,4 H11.5 M4.5,7 H9.5 M6,10 H8");
+        icon.getStyleClass().add("icon-filter");
+        return icon;
+    }
+
+    /** The field with the filter icon inside its left edge; CSS leaves room for it. */
+    static StackPane filterBox(TextField field) {
+        Node icon = filter();
+        icon.setMouseTransparent(true);
+        StackPane box = new StackPane(field, icon);
+        StackPane.setAlignment(icon, Pos.CENTER_LEFT);
+        StackPane.setMargin(icon, new Insets(0, 0, 0, 10));
+        return box;
+    }
+
     static Node plus() {
         return stroked("M7,2 V12 M2,7 H12");
+    }
+
+    static Node minus() {
+        return stroked("M2,7 H12");
+    }
+
+    /** A plus over a minus, for the comparison tab: lines added and removed. */
+    static Node compare() {
+        return stroked("M7,1.5 V7.5 M4,4.5 H10 M4,11 H10");
     }
 
     static Node folderOpen() {
@@ -66,22 +131,30 @@ final class Icons {
     }
 
     static Node warning() {
-        SVGPath icon = stroked("M7,1.5 L12.8,12 H1.2 Z M7,5.5 V8.5 M7,10 V10.5");
+        SVGPath icon = stroked(TRIANGLE);
         icon.getStyleClass().add("icon-warning");
         return icon;
+    }
+
+    static Node folder() {
+        SVGPath folder = filled("M1,3 Q1,2 2,2 H5.2 L6.7,3.5 H12 Q13,3.5 13,4.5 V11 Q13,12 12,12 H2 Q1,12 1,11 Z");
+        folder.getStyleClass().add("icon-folder");
+        return folder;
+    }
+
+    static Node javaFile() {
+        Label badge = new Label("J");
+        badge.getStyleClass().add("java-badge");
+        return badge;
     }
 
     /** Folder, Java badge or plain document, for the tree and the tabs. */
     static Node forFile(Path path) {
         if (Files.isDirectory(path)) {
-            SVGPath folder = filled("M1,3 Q1,2 2,2 H5.2 L6.7,3.5 H12 Q13,3.5 13,4.5 V11 Q13,12 12,12 H2 Q1,12 1,11 Z");
-            folder.getStyleClass().add("icon-folder");
-            return folder;
+            return folder();
         }
         if (path.getFileName().toString().endsWith(".java")) {
-            Label badge = new Label("J");
-            badge.getStyleClass().add("java-badge");
-            return badge;
+            return javaFile();
         }
         SVGPath document = stroked("M3,1.5 H8.5 L11,4 V12.5 H3 Z M8.5,1.5 V4 H11");
         document.getStyleClass().add("icon-file");

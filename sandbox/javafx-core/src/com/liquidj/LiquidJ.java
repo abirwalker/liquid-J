@@ -4,6 +4,9 @@ import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import java.time.LocalTime;
+import java.time.format.DateTimeFormatter;
+import java.time.format.FormatStyle;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -20,10 +23,13 @@ import javafx.beans.property.ObjectProperty;
 import javafx.beans.property.SimpleBooleanProperty;
 import javafx.beans.property.SimpleObjectProperty;
 import javafx.collections.FXCollections;
+import javafx.collections.ListChangeListener;
 import javafx.collections.ObservableList;
 import javafx.geometry.Insets;
 import javafx.geometry.Orientation;
 import javafx.geometry.Pos;
+import javafx.geometry.Rectangle2D;
+import javafx.scene.Cursor;
 import javafx.scene.Node;
 import javafx.scene.Scene;
 import javafx.scene.control.Alert;
@@ -53,18 +59,21 @@ import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
+import javafx.scene.shape.Rectangle;
 import javafx.stage.DirectoryChooser;
+import javafx.stage.Screen;
 import javafx.stage.Stage;
 import javafx.stage.StageStyle;
+import javafx.util.Duration;
 
 import org.fxmisc.richtext.GenericStyledArea;
 
 /**
  * Window layout and the commands that connect the tree, editor, console and runner.
- * Layout follows Zed on Windows: one title bar with the menus, build status and window buttons;
- * a sidebar with the navigators; the editor pane with tabs, path bar, code and console; and a
- * status bar with panel toggles. The window draws its own title bar, so WindowChrome moves and
- * resizes it.
+ * Layout follows Xcode 26: a floating sidebar card (Run and Stop on top, then the navigators) and,
+ * beside it, a toolbar (Back and Forward, the project, the build status) over a floating editor card
+ * with the tabs, jump bar, code and console. A slim title bar above holds the menus and window
+ * buttons, which Windows needs; the window draws it itself, so WindowChrome moves and resizes it.
  */
 public final class LiquidJ extends Application {
 
@@ -73,7 +82,11 @@ public final class LiquidJ extends Application {
     private static final String RECENT_FOLDERS_KEY = "recentFolders";
     private static final String LIGHT_THEME_KEY = "lightTheme";
     private static final int MAX_RECENT = 6;
-    private static final double SIDEBAR_WIDTH = 0.2;
+    private static final double SIDEBAR_WIDTH = 250;
+    private static final double MIN_SIDEBAR_WIDTH = 190;
+    private static final double MAX_SIDEBAR_SHARE = 0.45;
+    // Must match -fx-background-radius on .card-plate in liquidj.css.
+    private static final double CARD_RADIUS = 16;
     private static final double CONSOLE_DIVIDER = 0.68;
 
     private final Preferences prefs = Preferences.userNodeForPackage(LiquidJ.class);
@@ -84,27 +97,37 @@ public final class LiquidJ extends Application {
     private final IntegerBinding errorCount = countIssues(true);
     private final IntegerBinding warningCount = countIssues(false);
     private final BooleanBinding cannotRun = project.isNull().or(running);
+    private final BooleanProperty sidebarShown = new SimpleBooleanProperty(true);
     private final Theme theme = new Theme();
 
     private final Label status = new Label();
+    private final Label statusTime = new Label();
     private final StackPane statusIcon = new StackPane();
-    private final Label scheme = new Label();
+    private final Label schemeTarget = new Label();
+    private final Label schemeSeparator = new Label("›");
+    private final Label schemeJdk = new Label();
+    // Dot on the Console pill: running, ok or error, from the last build or run.
+    private final Region consoleDot = new Region();
     private final ToggleGroup navigatorTabs = new ToggleGroup();
     private final ToggleButton filesTab = new ToggleButton("Files");
     private final ToggleButton issuesTab = new ToggleButton("Issues");
+    private final ToggleButton gitTab = new ToggleButton("Source Control");
 
     private Stage stage;
     private WindowChrome chrome;
     private EditorTabs editors;
+    private GitPane git;
     private ProjectTree tree;
     private FileActions fileActions;
     private ConsolePane console;
+    private final TerminalPane terminal = new TerminalPane();
+    private final ToggleGroup panelTabs = new ToggleGroup();
+    private final ToggleButton consoleTab = new ToggleButton("Console");
+    private final ToggleButton terminalTab = new ToggleButton("Terminal");
     private WelcomePane welcome;
-    private SplitPane split;
     private SplitPane editorSplit;
-    private Node sidebar;
+    private StackPane sidebar;
     private Node consoleArea;
-    private double sidebarDivider = SIDEBAR_WIDTH;
     private double consoleDivider = CONSOLE_DIVIDER;
     private String lastMainClass;
     private boolean runRequested;
@@ -119,22 +142,46 @@ public final class LiquidJ extends Application {
         theme.lightProperty().addListener((obs, old, light) -> prefs.putBoolean(LIGHT_THEME_KEY, light));
         editors = new EditorTabs(theme);
         tree = new ProjectTree(editors::open);
-        fileActions = new FileActions(stage, theme, editors, tree, text -> setStatus(text, null));
+        // Deleting a new file from Source Control goes through Files' own delete (confirm, Recycle Bin, close tabs).
+        git = new GitPane(stage, theme, editors, file -> fileActions.delete(file), tree::refresh,
+                text -> setStatus(text, null));
+        // Another Git tool may have changed the repository while the window was in the background.
+        stage.focusedProperty().addListener((obs, was, focused) -> {
+            if (focused) {
+                git.refresh();
+            }
+        });
+        // Creating, renaming and deleting files all report here, and all change what Git sees.
+        fileActions = new FileActions(stage, theme, editors, tree, text -> {
+            setStatus(text, null);
+            git.refresh();
+        });
         tree.setFileActions(fileActions);
+        issues.addListener((ListChangeListener<JavaRunner.Diagnostic>) change -> editors.setDiagnostics(issues));
         console = new ConsolePane(runner::sendInput);
         welcome = new WelcomePane(this::chooseFolder, this::openProject);
         welcome.showRecent(recentFolders());
 
         sidebar = sidebar();
-        split = new SplitPane(sidebar, editorPane());
-        split.getStyleClass().add("window-split");
-        split.setDividerPositions(SIDEBAR_WIDTH);
-        SplitPane.setResizableWithParent(sidebar, false);
-        VBox.setVgrow(split, Priority.ALWAYS);
+        sidebar.visibleProperty().bind(sidebarShown);
+        sidebar.managedProperty().bind(sidebarShown);
+        Region resizer = sidebarResizer();
+        resizer.visibleProperty().bind(sidebarShown);
+        resizer.managedProperty().bind(sidebarShown);
+        StackPane editorCard = card(editorPane(), "editor-card");
+        VBox.setVgrow(editorCard, Priority.ALWAYS);
+        VBox center = ownShapeOnly(new VBox(toolbar(), editorCard));
+        HBox.setHgrow(center, Priority.ALWAYS);
+        HBox workspace = ownShapeOnly(new HBox(sidebar, resizer, center));
+        workspace.getStyleClass().add("workspace");
+        VBox.setVgrow(workspace, Priority.ALWAYS);
 
-        VBox root = new VBox(titleBar(), split, statusBar());
+        VBox root = new VBox(titleBar(), workspace, statusBar());
         root.getStyleClass().add("window-root");
-        Scene scene = new Scene(root, 1280, 820);
+        // 1280x820, shrunk to fit smaller screens (and high display scaling) so the console input
+        // and status bar at the bottom are never below the edge of the screen.
+        Rectangle2D screen = Screen.getPrimary().getVisualBounds();
+        Scene scene = new Scene(root, Math.min(1280, screen.getWidth() - 40), Math.min(820, screen.getHeight() - 40));
         theme.attach(scene);
         chrome.enableResize(scene);
         stage.setScene(scene);
@@ -146,6 +193,7 @@ public final class LiquidJ extends Application {
                 return;
             }
             runner.stop();
+            terminal.dispose();
         });
         updateTitle();
         setStatus("Ready", null);
@@ -156,16 +204,9 @@ public final class LiquidJ extends Application {
 
     // ---------- Title bar ----------
 
+    /** Menus on the left, window buttons on the right; the empty space between moves the window. */
     private Node titleBar() {
-        HBox left = new HBox(menuBar());
-        left.setAlignment(Pos.CENTER_LEFT);
-
-        Button runButton = toolButton(Icons.play(), "Run (F5)", this::run);
-        runButton.setId("run-button");
-        runButton.getStyleClass().add("run");
-        runButton.disableProperty().bind(cannotRun);
-        Button stop = toolButton(Icons.stop(), "Stop (Shift+F5)", runner::stop);
-        stop.disableProperty().bind(running.not());
+        MenuBar menus = menuBar();
 
         Button minimize = captionButton(Icons.windowMinimize(), "Minimize", chrome::minimize);
         Button maximize = captionButton(Icons.windowMaximize(), "Maximize", chrome::toggleMaximize);
@@ -179,18 +220,51 @@ public final class LiquidJ extends Application {
         HBox captions = new HBox(minimize, maximize, close);
         captions.getStyleClass().add("caption-buttons");
 
-        HBox right = new HBox(6, capsule(runButton, stop), captions);
-        right.setAlignment(Pos.CENTER_RIGHT);
-        // Only the caption buttons span the bar's full height; the rest stay their own size.
-        right.setFillHeight(false);
-        captions.setMinHeight(Region.USE_PREF_SIZE);
-
-        BorderPane bar = new BorderPane(activityView(), null, right, null, left);
+        BorderPane bar = new BorderPane(null, null, captions, null, menus);
         bar.getStyleClass().add("title-bar");
-        BorderPane.setAlignment(left, Pos.CENTER_LEFT);
-        BorderPane.setAlignment(right, Pos.CENTER_RIGHT);
+        BorderPane.setAlignment(menus, Pos.CENTER_LEFT);
         chrome.makeDragArea(bar);
         return bar;
+    }
+
+    /** Above the editor: Back and Forward, the project, and the build status in the middle. */
+    private Node toolbar() {
+        // With the sidebar hidden, its toggle and Run/Stop move here so they stay reachable.
+        Button showSidebar = toolButton(Icons.sidebar(), "Show Sidebar (Ctrl+B)", this::toggleSidebar);
+        showSidebar.disableProperty().bind(project.isNull());
+        HBox sidebarControls = ownShapeOnly(new HBox(6, capsule(showSidebar), runControls()));
+        sidebarControls.visibleProperty().bind(sidebarShown.not());
+        sidebarControls.managedProperty().bind(sidebarControls.visibleProperty());
+
+        Button back = toolButton(Icons.back(), "Back (Alt+Left)", editors::goBack);
+        back.disableProperty().bind(editors.canGoBackProperty().not());
+        Button forward = toolButton(Icons.forward(), "Forward (Alt+Right)", editors::goForward);
+        forward.disableProperty().bind(editors.canGoForwardProperty().not());
+
+        Label name = new Label(null, Icons.folder());
+        name.getStyleClass().add("project-name");
+        name.textProperty().bind(Bindings.createStringBinding(
+                () -> project.get() == null ? "" : displayName(project.get()), project));
+        name.visibleProperty().bind(project.isNotNull());
+
+        HBox left = ownShapeOnly(new HBox(8, sidebarControls, capsule(back, forward), name));
+        left.setAlignment(Pos.CENTER_LEFT);
+        // Picks on its own (transparent) background, so empty toolbar space still moves the window.
+        BorderPane bar = ownShapeOnly(new BorderPane(activityView(), null, null, null, left));
+        bar.getStyleClass().add("toolbar");
+        BorderPane.setAlignment(left, Pos.CENTER_LEFT);
+        chrome.makeDragArea(bar);
+        return bar;
+    }
+
+    /** Run and Stop. The sidebar has one pair; the toolbar shows another while the sidebar is hidden. */
+    private HBox runControls() {
+        Button run = toolButton(Icons.play(), "Run (F5)", this::run);
+        run.getStyleClass().add("run");
+        run.disableProperty().bind(cannotRun);
+        Button stop = toolButton(Icons.stop(), "Stop (Shift+F5)", runner::stop);
+        stop.disableProperty().bind(running.not());
+        return capsule(run, stop);
     }
 
     private MenuBar menuBar() {
@@ -199,8 +273,14 @@ public final class LiquidJ extends Application {
                 item("Open Folder...", "Shortcut+O", this::chooseFolder, null),
                 item("Close Folder", null, this::closeProject, project.isNull()),
                 new SeparatorMenuItem(),
-                item("Save", "Shortcut+S", editors::saveActive, editors.noFileOpen()),
-                item("Save All", "Shortcut+Shift+S", editors::saveAll, editors.noFileOpen()),
+                item("Save", "Shortcut+S", () -> {
+                    editors.saveActive();
+                    git.refresh();
+                }, editors.noFileOpen()),
+                item("Save All", "Shortcut+Shift+S", () -> {
+                    editors.saveAll();
+                    git.refresh();
+                }, editors.noFileOpen()),
                 item("Close Tab", "Shortcut+W", editors::closeActive, editors.noFileOpen()),
                 new SeparatorMenuItem(),
                 item("Exit", null, this::exit, null));
@@ -213,15 +293,30 @@ public final class LiquidJ extends Application {
                 item("Paste", "Shortcut+V", () -> onFocusedText(GenericStyledArea::paste, TextInputControl::paste), null),
                 new SeparatorMenuItem(),
                 item("Select All", "Shortcut+A",
-                        () -> onFocusedText(GenericStyledArea::selectAll, TextInputControl::selectAll), null));
+                        () -> onFocusedText(GenericStyledArea::selectAll, TextInputControl::selectAll), null),
+                new SeparatorMenuItem(),
+                item("Find...", "Shortcut+F", () -> editors.find(false), editors.noFileOpen()),
+                item("Replace...", "Shortcut+H", () -> editors.find(true), editors.noFileOpen()),
+                item("Find Next", "F3", editors::findNext, editors.noFileOpen()),
+                item("Find Previous", "Shift+F3", editors::findPrevious, editors.noFileOpen()),
+                new SeparatorMenuItem(),
+                item("Toggle Comment", "Shortcut+Slash", editors::toggleComment, editors.noFileOpen()),
+                item("Reformat Code", "Shortcut+Alt+L", editors::reformat, editors.noFileOpen()),
+                new SeparatorMenuItem(),
+                item("Go to Line...", "Shortcut+G", editors::goToLine, editors.noFileOpen()));
         CheckMenuItem lightTheme = new CheckMenuItem("Light Theme");
         lightTheme.selectedProperty().bindBidirectional(theme.lightProperty());
         Menu view = new Menu("View", null,
                 item("Files", "Shortcut+1", () -> showNavigator(filesTab), project.isNull()),
+                item("Source Control", "Shortcut+2", () -> showNavigator(gitTab), project.isNull()),
                 item("Issues", "Shortcut+5", () -> showNavigator(issuesTab), project.isNull()),
                 new SeparatorMenuItem(),
                 item("Toggle Sidebar", "Shortcut+B", this::toggleSidebar, project.isNull()),
                 item("Toggle Console", "Shortcut+J", this::toggleConsole, project.isNull()),
+                item("Terminal", "Shortcut+Back Quote", this::showTerminal, project.isNull()),
+                new SeparatorMenuItem(),
+                item("Back", "Alt+Left", editors::goBack, editors.canGoBackProperty().not()),
+                item("Forward", "Alt+Right", editors::goForward, editors.canGoForwardProperty().not()),
                 new SeparatorMenuItem(),
                 lightTheme);
         Menu run = new Menu("Run", null,
@@ -246,12 +341,22 @@ public final class LiquidJ extends Application {
         }
     }
 
-    /** The centre capsule: project and run target, then what the last build did. */
+    /** The centre capsule: run target and JDK, then what the last build did and when. */
     private Node activityView() {
-        scheme.getStyleClass().add("scheme");
+        schemeTarget.getStyleClass().add("scheme-target");
+        schemeSeparator.getStyleClass().add("scheme-separator");
+        schemeJdk.getStyleClass().add("scheme");
+        for (Label part : List.of(schemeTarget, schemeSeparator)) {
+            part.managedProperty().bind(part.visibleProperty());
+        }
+        HBox scheme = new HBox(6, schemeTarget, schemeSeparator, schemeJdk);
+        scheme.setAlignment(Pos.CENTER_LEFT);
         status.setId("status");
         status.getStyleClass().add("activity-status");
         statusIcon.getStyleClass().add("activity-icon");
+        statusTime.getStyleClass().add("activity-time");
+        statusTime.visibleProperty().bind(statusTime.textProperty().isNotEmpty());
+        statusTime.managedProperty().bind(statusTime.visibleProperty());
 
         Button errors = issueBadge(Icons.error(), errorCount);
         Button warnings = issueBadge(Icons.warning(), warningCount);
@@ -262,7 +367,7 @@ public final class LiquidJ extends Application {
         Region divider = new Region();
         divider.getStyleClass().add("activity-divider");
 
-        HBox content = new HBox(8, scheme, divider, statusIcon, status, errors, warnings);
+        HBox content = new HBox(8, scheme, divider, statusIcon, status, statusTime, errors, warnings);
         content.setAlignment(Pos.CENTER_LEFT);
 
         ProgressBar progress = new ProgressBar(ProgressBar.INDETERMINATE_PROGRESS);
@@ -271,7 +376,7 @@ public final class LiquidJ extends Application {
         progress.visibleProperty().bind(running);
         StackPane.setAlignment(progress, Pos.BOTTOM_CENTER);
 
-        StackPane activity = new StackPane(content, progress);
+        StackPane activity = ownShapeOnly(new StackPane(content, progress));
         activity.getStyleClass().add("activity");
         activity.setMaxWidth(440);
         activity.setMinWidth(240);
@@ -281,43 +386,70 @@ public final class LiquidJ extends Application {
 
     // ---------- Sidebar ----------
 
-    private Node sidebar() {
-        for (ToggleButton tab : List.of(filesTab, issuesTab)) {
+    /** Run and Stop on top, then the navigator icons, the navigator, and New File with the filter. */
+    private StackPane sidebar() {
+        for (ToggleButton tab : List.of(filesTab, gitTab, issuesTab)) {
             tab.setToggleGroup(navigatorTabs);
             tab.getStyleClass().add("navigator-tab");
             tab.disableProperty().bind(project.isNull());
+            // Icon only; the text stays for screen readers.
+            tab.setContentDisplay(ContentDisplay.GRAPHIC_ONLY);
+            tab.setMaxWidth(Double.MAX_VALUE);
+            HBox.setHgrow(tab, Priority.ALWAYS);
         }
         filesTab.setId("files-tab");
+        filesTab.setGraphic(Icons.folderOpen());
+        filesTab.setTooltip(tip("Files (Ctrl+1)"));
+        gitTab.setId("git-tab");
+        gitTab.setTooltip(tip("Source Control (Ctrl+2)"));
+        // Changed files are not problems, so their count is grey, not red like the Issues count.
+        Label changeCount = new Label();
+        changeCount.getStyleClass().addAll("count-badge", "neutral");
+        changeCount.textProperty().bind(git.changeCount().asString());
+        changeCount.visibleProperty().bind(git.changeCount().greaterThan(0));
+        changeCount.managedProperty().bind(changeCount.visibleProperty());
+        HBox gitGraphic = new HBox(5, Icons.branch(), changeCount);
+        gitGraphic.setAlignment(Pos.CENTER);
+        gitTab.setGraphic(gitGraphic);
         issuesTab.setId("issues-tab");
+        issuesTab.setTooltip(tip("Issues (Ctrl+5)"));
         Label issueCount = new Label();
         issueCount.getStyleClass().add("count-badge");
         issueCount.textProperty().bind(Bindings.size(issues).asString());
         issueCount.visibleProperty().bind(Bindings.isNotEmpty(issues));
         issueCount.managedProperty().bind(issueCount.visibleProperty());
-        issuesTab.setGraphic(issueCount);
-        issuesTab.setContentDisplay(ContentDisplay.RIGHT);
+        HBox issuesGraphic = new HBox(5, Icons.issues(), issueCount);
+        issuesGraphic.setAlignment(Pos.CENTER);
+        issuesTab.setGraphic(issuesGraphic);
         navigatorTabs.selectToggle(filesTab);
         // A navigator is always showing; clicking the selected tab again keeps it selected.
         navigatorTabs.selectedToggleProperty().addListener((obs, old, now) -> {
             if (now == null) {
                 navigatorTabs.selectToggle(old);
+            } else if (now == gitTab) {
+                git.refresh();
             }
         });
 
-        Button add = toolButton(Icons.plus(), "New Java File (Ctrl+N)", this::newJavaFile);
-        add.getStyleClass().add("plain");
-        add.disableProperty().bind(project.isNull());
+        Button hide = toolButton(Icons.sidebar(), "Hide Sidebar (Ctrl+B)", this::toggleSidebar);
+        hide.disableProperty().bind(project.isNull());
         Region spacer = new Region();
         HBox.setHgrow(spacer, Priority.ALWAYS);
-        HBox header = new HBox(2, filesTab, issuesTab, spacer, add);
+        HBox header = ownShapeOnly(new HBox(6, capsule(hide), spacer, runControls()));
         header.getStyleClass().add("sidebar-header");
         header.setAlignment(Pos.CENTER_LEFT);
+        chrome.makeDragArea(header);
+
+        HBox navigators = new HBox(4, filesTab, gitTab, issuesTab);
+        navigators.getStyleClass().add("navigator-strip");
 
         Node files = tree.node();
         files.visibleProperty().bind(navigatorTabs.selectedToggleProperty().isEqualTo(filesTab));
         Node issueList = issueList();
         issueList.visibleProperty().bind(navigatorTabs.selectedToggleProperty().isEqualTo(issuesTab));
-        StackPane content = new StackPane(files, issueList);
+        Node sourceControl = git.node();
+        sourceControl.visibleProperty().bind(navigatorTabs.selectedToggleProperty().isEqualTo(gitTab));
+        StackPane content = new StackPane(files, sourceControl, issueList);
         VBox.setVgrow(content, Priority.ALWAYS);
 
         TextField filter = new TextField();
@@ -327,13 +459,37 @@ public final class LiquidJ extends Application {
         filter.textProperty().addListener((obs, old, text) -> tree.setFilter(text));
         filter.disableProperty().bind(project.isNull());
         project.addListener((obs, old, now) -> filter.clear());
-        HBox footer = new HBox(filter);
-        HBox.setHgrow(filter, Priority.ALWAYS);
+        Button add = toolButton(Icons.plus(), "New Java File (Ctrl+N)", this::newJavaFile);
+        add.getStyleClass().add("round");
+        ownShapeOnly(add);
+        add.disableProperty().bind(project.isNull());
+        StackPane filterBox = Icons.filterBox(filter);
+        HBox footer = ownShapeOnly(new HBox(8, add, filterBox));
+        HBox.setHgrow(filterBox, Priority.ALWAYS);
+        // The filter only filters the file tree.
+        filterBox.visibleProperty().bind(filesTab.selectedProperty());
         footer.getStyleClass().add("sidebar-footer");
+        footer.setAlignment(Pos.CENTER_LEFT);
 
-        VBox box = new VBox(header, content, footer);
+        VBox box = new VBox(header, navigators, content, footer);
         box.getStyleClass().add("sidebar");
-        return box;
+        StackPane card = card(box, "sidebar-card");
+        card.setPrefWidth(SIDEBAR_WIDTH);
+        card.setMinWidth(MIN_SIDEBAR_WIDTH);
+        return card;
+    }
+
+    /** The gap between the sidebar and the editor; dragging it changes the sidebar's width. */
+    private Region sidebarResizer() {
+        Region handle = new Region();
+        handle.getStyleClass().add("sidebar-resizer");
+        handle.setCursor(Cursor.H_RESIZE);
+        handle.setOnMouseDragged(event -> {
+            double left = sidebar.localToScene(0, 0).getX();
+            double widest = stage.getScene().getWidth() * MAX_SIDEBAR_SHARE;
+            sidebar.setPrefWidth(Math.max(MIN_SIDEBAR_WIDTH, Math.min(widest, event.getSceneX() - left)));
+        });
+        return handle;
     }
 
     private ListView<JavaRunner.Diagnostic> issueList() {
@@ -370,7 +526,7 @@ public final class LiquidJ extends Application {
 
     // ---------- Editor pane ----------
 
-    private Node editorPane() {
+    private Region editorPane() {
         consoleArea = consoleArea();
         editorSplit = new SplitPane(editors.node(), consoleArea);
         editorSplit.setOrientation(Orientation.VERTICAL);
@@ -381,31 +537,69 @@ public final class LiquidJ extends Application {
         StackPane welcomeLayer = new StackPane(welcome.node());
         welcomeLayer.getStyleClass().add("welcome-layer");
         welcomeLayer.visibleProperty().bind(project.isNull());
+        // A hidden welcome page (a long Recent list) must not set the window's minimum height: it pushed
+        // the console footer below the bottom of a laptop-sized window.
+        welcomeLayer.managedProperty().bind(welcomeLayer.visibleProperty());
+        welcomeLayer.setMinHeight(0);
 
         StackPane pane = new StackPane(editorSplit, welcomeLayer);
         pane.getStyleClass().add("editor-pane");
         return pane;
     }
 
+    /** The bottom panel: Console (build and program output) and Terminal tabs, each with its own buttons. */
     private Node consoleArea() {
-        Label heading = new Label("Console");
-        heading.getStyleClass().add("console-title");
-        Button rerun = new Button("Rerun");
+        consoleDot.getStyleClass().add("console-dot");
+        consoleTab.setGraphic(consoleDot);
+        consoleTab.setId("console-tab");
+        terminalTab.setGraphic(Icons.terminal());
+        terminalTab.setId("terminal-tab");
+        terminalTab.setTooltip(tip("Terminal (Ctrl+`)"));
+        for (ToggleButton tab : List.of(consoleTab, terminalTab)) {
+            tab.setToggleGroup(panelTabs);
+            tab.getStyleClass().add("panel-tab");
+        }
+        panelTabs.selectToggle(consoleTab);
+        // One tab is always selected; the terminal's shell starts the first time it is shown.
+        panelTabs.selectedToggleProperty().addListener((obs, old, now) -> {
+            if (now == null) {
+                panelTabs.selectToggle(old);
+            } else if (now == terminalTab) {
+                terminal.show();
+            }
+        });
+
+        Button rerun = toolButton(Icons.rerun(), "Rerun (F5)\nSaves, builds and runs the last program again", this::rerun);
         rerun.disableProperty().bind(cannotRun);
-        rerun.setOnAction(event -> rerun());
-        Button clear = new Button("Clear");
-        clear.setOnAction(event -> console.clear());
-        Button hide = toolButton(Icons.windowClose(), "Hide console (Ctrl+J)", this::toggleConsole);
-        hide.getStyleClass().add("plain");
+        Button clear = toolButton(Icons.trash(), "Clear Console\nEmpties the output; a running program keeps running", console::clear);
+        HBox consoleActions = new HBox(2, rerun, clear);
+        Button interrupt = toolButton(Icons.stop(), "Stop (Ctrl+C)\nEnds the command running in the terminal", terminal::interrupt);
+        Button clearTerminal = toolButton(Icons.trash(), "Clear Terminal\nEmpties the screen; the shell keeps running", terminal::clear);
+        Button newTerminal = toolButton(Icons.rerun(), "New Terminal\nCloses this shell and starts a fresh one in the project folder", terminal::restart);
+        HBox terminalActions = new HBox(2, interrupt, clearTerminal, newTerminal);
+        consoleActions.visibleProperty().bind(consoleTab.selectedProperty());
+        terminalActions.visibleProperty().bind(terminalTab.selectedProperty());
+        for (HBox actions : List.of(consoleActions, terminalActions)) {
+            actions.managedProperty().bind(actions.visibleProperty());
+            actions.setAlignment(Pos.CENTER_RIGHT);
+        }
+        Button hide = toolButton(Icons.windowClose(), "Hide Panel (Ctrl+J)\nCtrl+J or View > Toggle Console brings it back", this::toggleConsole);
+        for (Button button : List.of(rerun, clear, interrupt, clearTerminal, newTerminal, hide)) {
+            button.getStyleClass().add("plain");
+        }
         Region spacer = new Region();
         HBox.setHgrow(spacer, Priority.ALWAYS);
-        HBox header = new HBox(4, heading, spacer, rerun, clear, hide);
+        HBox header = new HBox(4, consoleTab, terminalTab, spacer, consoleActions, terminalActions, hide);
         header.getStyleClass().add("console-header");
         header.setAlignment(Pos.CENTER_LEFT);
 
-        Node output = console.node();
-        VBox.setVgrow(output, Priority.ALWAYS);
-        VBox area = new VBox(header, output);
+        Node consoleView = console.node();
+        consoleView.visibleProperty().bind(consoleTab.selectedProperty());
+        Node terminalView = terminal.node();
+        terminalView.visibleProperty().bind(terminalTab.selectedProperty());
+        StackPane body = new StackPane(consoleView, terminalView);
+        VBox.setVgrow(body, Priority.ALWAYS);
+        VBox area = new VBox(header, body);
         area.getStyleClass().add("console-area");
         return area;
     }
@@ -454,17 +648,59 @@ public final class LiquidJ extends Application {
         return badge;
     }
 
+    /**
+     * A region picks on its bounds by default, and its bounds grow with the shadows of everything
+     * inside it, so a container of shadowed controls would take clicks meant for its neighbours (the
+     * bottom of the menu bar, the right edge of the file rows). With this it takes clicks only on its
+     * own background; its children still get theirs.
+     */
+    private static <T extends Region> T ownShapeOnly(T region) {
+        region.setPickOnBounds(false);
+        return region;
+    }
+
+    /**
+     * A floating panel with rounded corners and a soft shadow. The shadow is a separate cached layer,
+     * so typing and scrolling in the content do not recompute it; the rim is drawn above the content.
+     */
+    private static StackPane card(Region content, String styleClass) {
+        Region plate = new Region();
+        plate.getStyleClass().add("card-plate");
+        plate.setCache(true);
+        // The shadow is decoration; it must not take clicks meant for the menus or the other card.
+        plate.setMouseTransparent(true);
+        Region rim = new Region();
+        rim.getStyleClass().add("card-rim");
+        rim.setMouseTransparent(true);
+        Rectangle clip = new Rectangle();
+        clip.widthProperty().bind(content.widthProperty());
+        clip.heightProperty().bind(content.heightProperty());
+        clip.setArcWidth(CARD_RADIUS * 2);
+        clip.setArcHeight(CARD_RADIUS * 2);
+        content.setClip(clip);
+        StackPane card = ownShapeOnly(new StackPane(plate, content, rim));
+        card.getStyleClass().addAll("card", styleClass);
+        return card;
+    }
+
     private static Button captionButton(Node icon, String tooltip, Runnable action) {
         Button button = new Button(null, icon);
         button.getStyleClass().add("caption-button");
-        button.setTooltip(new Tooltip(tooltip));
+        button.setTooltip(tip(tooltip));
         button.setFocusTraversable(false);
         button.setOnAction(event -> action.run());
         return button;
     }
 
+    /** Icon-only buttons say what they do, so their tips come up sooner than JavaFX's default second. */
+    static Tooltip tip(String text) {
+        Tooltip tooltip = new Tooltip(text);
+        tooltip.setShowDelay(Duration.millis(400));
+        return tooltip;
+    }
+
     private static HBox capsule(Button... buttons) {
-        HBox capsule = new HBox(2, buttons);
+        HBox capsule = ownShapeOnly(new HBox(2, buttons));
         capsule.getStyleClass().add("capsule");
         capsule.setMaxHeight(Region.USE_PREF_SIZE);
         capsule.setAlignment(Pos.CENTER);
@@ -474,7 +710,7 @@ public final class LiquidJ extends Application {
     private static Button toolButton(Node icon, String tooltip, Runnable action) {
         Button button = new Button(null, icon);
         button.getStyleClass().add("tool-button");
-        button.setTooltip(new Tooltip(tooltip));
+        button.setTooltip(tip(tooltip));
         button.setOnAction(event -> action.run());
         return button;
     }
@@ -499,13 +735,7 @@ public final class LiquidJ extends Application {
     // ---------- Panels ----------
 
     private void toggleSidebar() {
-        if (split.getItems().contains(sidebar)) {
-            sidebarDivider = split.getDividerPositions()[0];
-            split.getItems().remove(sidebar);
-        } else {
-            split.getItems().add(0, sidebar);
-            split.setDividerPositions(sidebarDivider);
-        }
+        sidebarShown.set(!sidebarShown.get());
     }
 
     private void toggleConsole() {
@@ -513,11 +743,23 @@ public final class LiquidJ extends Application {
             consoleDivider = editorSplit.getDividerPositions()[0];
             editorSplit.getItems().remove(consoleArea);
         } else {
-            showConsole();
+            showPanel();
         }
     }
 
+    /** Opens the bottom panel on the Console tab, as a build or run does. */
     private void showConsole() {
+        showPanel();
+        panelTabs.selectToggle(consoleTab);
+    }
+
+    private void showTerminal() {
+        showPanel();
+        panelTabs.selectToggle(terminalTab);
+        terminal.show();
+    }
+
+    private void showPanel() {
         if (!editorSplit.getItems().contains(consoleArea)) {
             editorSplit.getItems().add(consoleArea);
             editorSplit.setDividerPositions(consoleDivider);
@@ -525,9 +767,7 @@ public final class LiquidJ extends Application {
     }
 
     private void showNavigator(ToggleButton tab) {
-        if (!split.getItems().contains(sidebar)) {
-            toggleSidebar();
-        }
+        sidebarShown.set(true);
         navigatorTabs.selectToggle(tab);
     }
 
@@ -569,10 +809,13 @@ public final class LiquidJ extends Application {
         project.set(normalized);
         editors.setProjectRoot(normalized);
         tree.show(normalized);
+        git.show(normalized);
+        terminal.setFolder(normalized);
         navigatorTabs.selectToggle(filesTab);
         issues.clear();
         console.clear();
         lastMainClass = null;
+        setConsoleDot(null);
         prefs.put(LAST_FOLDER_KEY, normalized.toString());
         rememberRecent(normalized);
         updateTitle();
@@ -589,9 +832,11 @@ public final class LiquidJ extends Application {
         }
         project.set(null);
         tree.hide();
+        git.show(null);
         issues.clear();
         console.clear();
         lastMainClass = null;
+        setConsoleDot(null);
         prefs.remove(LAST_FOLDER_KEY);
         welcome.showRecent(recentFolders());
         updateTitle();
@@ -633,17 +878,27 @@ public final class LiquidJ extends Application {
         }
     }
 
-    /** Window title (taskbar) and the project and run target in the activity view. */
+    /** Window title (taskbar) and the run target in the activity view. */
     private void updateTitle() {
         Path folder = project.get();
+        boolean hasTarget = folder != null && lastMainClass != null;
+        schemeTarget.setText(hasTarget ? lastMainClass : null);
+        schemeTarget.setGraphic(hasTarget ? Icons.javaFile() : null);
+        schemeTarget.setVisible(hasTarget);
+        schemeSeparator.setVisible(hasTarget);
         if (folder == null) {
             stage.setTitle("Liquid-J");
-            scheme.setText("No project");
+            schemeJdk.setText("No project");
             return;
         }
-        String name = folder.getFileName().toString();
-        stage.setTitle(name + " - Liquid-J");
-        scheme.setText(name + (lastMainClass == null ? "" : "  ›  " + lastMainClass));
+        stage.setTitle(displayName(folder) + " - Liquid-J");
+        schemeJdk.setText("Java " + Runtime.version().feature());
+    }
+
+    /** The folder's name, or the whole path for a drive root, which has no name. */
+    private static String displayName(Path folder) {
+        Path name = folder.getFileName();
+        return name == null ? folder.toString() : name.toString();
     }
 
     // ---------- Build and run ----------
@@ -707,17 +962,28 @@ public final class LiquidJ extends Application {
         issues.clear();
         showConsole();
         running.set(true);
-        console.setInputEnabled(mainClass != null);
+        setConsoleDot("running");
+        // The input line opens when the program starts (RUN_INFO below), not during the compile.
+        console.setInputEnabled(false);
         updateTitle();
         setStatus(mainClass == null ? "Building..." : "Running " + mainClass + "...", null);
 
         runner.start(project.get(), mainClass, new JavaRunner.Listener() {
             @Override
             public void output(JavaRunner.Channel channel, String text) {
+                if (channel == JavaRunner.Channel.RUN_INFO) {
+                    // The program is starting: open the input line and put the caret there, as IDEs do on Run.
+                    Platform.runLater(() -> {
+                        console.setInputEnabled(true);
+                        console.focusInput();
+                    });
+                }
                 console.append(text, switch (channel) {
+                    case BUILD_INFO -> ConsolePane.Kind.BUILD_INFO;
+                    case COMPILER -> ConsolePane.Kind.COMPILER;
+                    case RUN_INFO -> ConsolePane.Kind.RUN_INFO;
                     case OUT -> ConsolePane.Kind.OUT;
                     case ERR -> ConsolePane.Kind.ERR;
-                    case INFO -> ConsolePane.Kind.INFO;
                 });
             }
 
@@ -736,44 +1002,72 @@ public final class LiquidJ extends Application {
         switch (result.status()) {
             case COMPILED -> {
                 String note = runRequested ? " No class has a main method, so nothing was run." : "";
-                console.append("\nBuild succeeded in " + buildTime + "." + note + "\n", ConsolePane.Kind.INFO);
-                setStatus("Build Succeeded  ·  " + buildTime, "ok");
+                console.append("\nBuild succeeded in " + buildTime + "." + note + "\n",
+                        ConsolePane.Kind.BUILD_INFO);
+                setStatus("Build Succeeded", "ok");
+                showFinishTime();
+                console.setSummary("Build " + buildTime);
             }
             case RAN -> {
                 console.append("\nProcess finished with exit code " + result.exitCode() + ".\n",
-                        ConsolePane.Kind.INFO);
+                        ConsolePane.Kind.RUN_INFO);
                 boolean clean = result.exitCode() == 0;
-                setStatus(clean ? "Build Succeeded  ·  " + buildTime : "Exited with code " + result.exitCode(),
-                        clean ? "ok" : "error");
+                setStatus(clean ? "Build Succeeded" : "Exited with code " + result.exitCode(), clean ? "ok" : "error");
+                showFinishTime();
+                console.setSummary("Build " + buildTime + "  ·  Exit " + result.exitCode());
             }
             case COMPILE_FAILED -> {
                 long errors = result.diagnostics().stream().filter(JavaRunner.Diagnostic::error).count();
-                setStatus("Build Failed  ·  " + JavaRunner.plural(errors, "error"), "error");
+                setStatus("Build Failed", "error");
+                showFinishTime();
+                console.setSummary("Build failed  ·  " + JavaRunner.plural(errors, "error"));
                 if (!issues.isEmpty()) {
                     showNavigator(issuesTab);
                 }
             }
             case STOPPED -> {
-                console.append("\nStopped.\n", ConsolePane.Kind.INFO);
+                console.append("\nStopped.\n", ConsolePane.Kind.NOTE);
                 setStatus("Stopped", null);
             }
             case FAILED_TO_START -> {
-                console.append(result.message() + "\n", ConsolePane.Kind.ERR);
+                console.append(result.message() + "\n", ConsolePane.Kind.FAILURE);
                 setStatus(result.message(), "error");
             }
         }
+        setConsoleDot(switch (result.status()) {
+            case COMPILED -> "ok";
+            case RAN -> result.exitCode() == 0 ? "ok" : "error";
+            case COMPILE_FAILED, FAILED_TO_START -> "error";
+            case STOPPED -> null;
+        });
         runRequested = false;
+        // A build writes out/, which Git leaves out, but a run may have written other files.
+        git.refresh();
+    }
+
+    /** state is "running", "ok", "error" or null for idle. */
+    private void setConsoleDot(String state) {
+        consoleDot.getStyleClass().removeAll("running", "ok", "error");
+        if (state != null) {
+            consoleDot.getStyleClass().add(state);
+        }
     }
 
     /** kind is "ok", "error" or null for neutral; it picks the icon and a style class on the status text. */
     private void setStatus(String text, String kind) {
         status.setText(text);
+        statusTime.setText("");
         status.getStyleClass().removeAll("ok", "error");
         statusIcon.getChildren().clear();
         if (kind != null) {
             status.getStyleClass().add(kind);
             statusIcon.getChildren().add(kind.equals("ok") ? Icons.success() : Icons.error());
         }
+    }
+
+    /** The time the build ended, after the status, as Xcode shows it. Uses the system's time format. */
+    private void showFinishTime() {
+        statusTime.setText(LocalTime.now().format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT)));
     }
 
     // ---------- Dialogs ----------
@@ -800,6 +1094,7 @@ public final class LiquidJ extends Application {
     private void exit() {
         if (editors.closeAll()) {
             runner.stop();
+            terminal.dispose();
             stage.close();
         }
     }

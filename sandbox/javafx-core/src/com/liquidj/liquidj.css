@@ -1,14 +1,15 @@
 /*
  * Liquid-J theme. Dark navy is the default; liquidj-light.css only redefines the colors below.
- * Layout follows Zed on Windows: title bar with menus and window buttons, a sidebar, the editor
- * pane (flat tabs, path bar, code, console) and a status bar. Syntax colors are Xcode's defaults.
+ * Layout follows Xcode 26: two floating cards (sidebar, editor) on a darker backdrop, a toolbar
+ * above the editor, and a slim title bar with the menus. Syntax colors are Xcode's defaults.
  *
- * Surfaces: "chrome" (title bar, sidebar, tab bar, status bar) is a step lighter than the editor,
- * and every edge between surfaces is a 1px solid border.
+ * Surfaces: the backdrop sits behind everything; the sidebar card is "chrome", a step lighter than
+ * the editor card. Cards have a 1px rim and a soft shadow (LiquidJ.card builds the layers).
  *
- * Glass (translucent fill, 1px rim, top shine) is used only on the floating controls in the title
- * bar: the build status capsule and the Run/Stop group. Code, console, menus and dialogs are solid,
- * because JavaFX has no backdrop blur and text behind a translucent panel shows through.
+ * Glass (translucent fill, 1px rim, top shine) is used only on floating controls: the toolbar and
+ * sidebar capsules, the build status capsule and the round New File button. The cards, code,
+ * console, menus and dialogs are solid, because JavaFX has no backdrop blur and text behind a
+ * translucent panel shows through.
  * JavaFX paints background layers on top of each other, so glass rims and shines are borders.
  *
  * Fonts are bundled (Theme.loadFonts). JavaFX registers each Geist weight as its own family,
@@ -16,11 +17,11 @@
  */
 
 .root {
-    -lj-editor: #0e141f;
-    -lj-chrome: #121a27;
-    -lj-titlebar: #131c2a;
+    -lj-backdrop: #0a0d13;
+    -lj-editor: #12161f;
+    -lj-chrome: #1b212d;
+    -lj-chrome-top: #242c3a;
     -lj-border: #1f2a3b;
-    -lj-hairline: rgba(255, 255, 255, 0.06);
     -lj-text: #e3e8f0;
     -lj-text-2: #a7b3c5;
     -lj-text-3: #8b98ab;
@@ -42,12 +43,31 @@
     -lj-java-bg: rgba(240, 160, 96, 0.16);
     -lj-folder: #60a5fa;
     -lj-thumb: rgba(255, 255, 255, 0.14);
-    -lj-glass-fill: rgba(255, 255, 255, 0.05);
-    -lj-glass-rim: rgba(255, 255, 255, 0.1);
-    -lj-glass-shine: rgba(255, 255, 255, 0.07);
+    -lj-glass-top: rgba(255, 255, 255, 0.15);
+    -lj-glass-bottom: rgba(255, 255, 255, 0.07);
+    -lj-glass-rim: rgba(255, 255, 255, 0.16);
+    -lj-glass-shine: rgba(255, 255, 255, 0.3);
+    -lj-control-shadow: rgba(0, 0, 0, 0.4);
+    -lj-selected-rim: rgba(96, 165, 250, 0.5);
+    -lj-selected-top: rgba(56, 139, 253, 0.36);
+    -lj-selected-bottom: rgba(37, 99, 235, 0.22);
     -lj-overlay: #161f2e;
     -lj-overlay-rim: rgba(255, 255, 255, 0.12);
     -lj-overlay-shadow: rgba(0, 0, 0, 0.5);
+    -lj-error-line: rgba(248, 113, 113, 0.1);
+    -lj-error-pill: #3b1921;
+    -lj-error-rim: rgba(248, 113, 113, 0.45);
+    -lj-warning-line: rgba(251, 191, 36, 0.08);
+    -lj-warning-pill: #3a2f12;
+    -lj-warning-rim: rgba(251, 191, 36, 0.4);
+    -lj-card-rim: rgba(255, 255, 255, 0.1);
+    -lj-card-shine: rgba(255, 255, 255, 0.2);
+    -lj-card-shadow: rgba(0, 0, 0, 0.6);
+    /* Comparison lines: a light tint on the code, a stronger one in the line-number gutter. */
+    -lj-diff-added-line: rgba(74, 222, 128, 0.1);
+    -lj-diff-added-gutter: rgba(74, 222, 128, 0.2);
+    -lj-diff-removed-line: rgba(248, 113, 113, 0.12);
+    -lj-diff-removed-gutter: rgba(248, 113, 113, 0.22);
 
     /* Xcode Default (Dark) syntax colors, comment raised for contrast. */
     -lj-syntax-keyword: #ff7ab2;
@@ -89,16 +109,16 @@
 
 /* Undecorated windows get no OS border, so the window draws one. */
 .window-root {
+    -fx-background-color: -lj-backdrop;
     -fx-border-color: -lj-border;
     -fx-border-width: 1;
 }
 
 .title-bar {
-    -fx-background-color: -lj-titlebar;
-    -fx-border-color: transparent transparent -lj-border transparent;
-    -fx-min-height: 40;
-    -fx-pref-height: 40;
-    -fx-padding: 0 0 0 12;
+    -fx-background-color: transparent;
+    -fx-min-height: 34;
+    -fx-pref-height: 34;
+    -fx-padding: 0 0 0 8;
 }
 
 .menu-bar {
@@ -135,8 +155,8 @@
     -fx-background-radius: 0;
     -fx-min-width: 46;
     -fx-pref-width: 46;
-    -fx-min-height: 39;
-    -fx-pref-height: 39;
+    -fx-min-height: 33;
+    -fx-pref-height: 33;
     -fx-padding: 0;
 }
 
@@ -204,51 +224,107 @@
     -fx-alignment: center;
 }
 
-/* ---------- Floating controls in the title bar (glass) ---------- */
+/* ---------- Floating cards ---------- */
+
+.workspace {
+    -fx-padding: 2 12 0 12;
+}
+
+/* The gap between the cards; dragging it resizes the sidebar. */
+.sidebar-resizer {
+    -fx-min-width: 12;
+    -fx-pref-width: 12;
+    -fx-max-width: 12;
+}
+
+.card-plate {
+    -fx-background-radius: 16;
+    -fx-effect: dropshadow(gaussian, -lj-card-shadow, 30, 0, 0, 10);
+}
+
+/* Outer rim, then a light line along the top edge, like light catching the slab. */
+.card-rim {
+    -fx-border-color: -lj-card-rim, -lj-card-shine transparent transparent transparent;
+    -fx-border-width: 1, 1;
+    -fx-border-insets: 0, 1;
+    -fx-border-radius: 16, 15;
+}
+
+/* A slight fall-off from the top, like the mockup's glass slab, but solid. */
+.sidebar-card > .card-plate {
+    -fx-background-color: linear-gradient(to bottom, -lj-chrome-top, -lj-chrome 45%);
+}
+
+.editor-card > .card-plate {
+    -fx-background-color: -lj-editor;
+}
+
+/* ---------- Toolbar and floating controls (glass) ---------- */
+
+/* Transparent, but a fill all the same: it makes empty toolbar space clickable for moving the window. */
+.toolbar {
+    -fx-background-color: transparent;
+    -fx-min-height: 50;
+    -fx-pref-height: 50;
+    -fx-padding: 0 0 10 0;
+}
+
+.project-name {
+    -fx-font-family: "Geist SemiBold";
+    -fx-text-fill: -lj-text;
+    -fx-graphic-text-gap: 7;
+    -fx-padding: 0 0 0 4;
+}
 
 .capsule,
-.activity {
-    -fx-background-color: -lj-glass-fill;
+.activity,
+.tool-button.round {
+    -fx-background-color: linear-gradient(to bottom, -lj-glass-top, -lj-glass-bottom);
+    -fx-background-radius: 999;
     -fx-border-color: -lj-glass-rim, -lj-glass-shine transparent transparent transparent;
     -fx-border-width: 1, 1;
     -fx-border-insets: 0, 1;
+    -fx-border-radius: 999, 999;
+    -fx-effect: dropshadow(gaussian, -lj-control-shadow, 14, 0, 0, 4);
 }
 
+/* Capsules share one height, so they line up with the 34px status capsule. */
 .capsule {
-    -fx-background-radius: 8;
-    -fx-border-radius: 8, 7;
-    -fx-padding: 1;
+    -fx-padding: 2;
+    -fx-min-height: 34;
+    -fx-pref-height: 34;
+    -fx-max-height: 34;
 }
 
-/* Title bar controls share one height, so they line up with the 28px status capsule. */
-.title-bar .capsule {
-    -fx-min-height: 28;
-    -fx-pref-height: 28;
-    -fx-max-height: 28;
-}
-
-.title-bar .tool-button {
-    -fx-min-height: 26;
-    -fx-pref-height: 26;
-    -fx-max-height: 26;
-    -fx-padding: 0 8;
-}
-
-.title-bar .capsule .tool-button {
-    -fx-min-height: 24;
-    -fx-pref-height: 24;
-    -fx-max-height: 24;
+.capsule .tool-button {
+    -fx-background-radius: 999;
+    -fx-min-height: 30;
+    -fx-pref-height: 30;
+    -fx-max-height: 30;
+    -fx-min-width: 32;
+    -fx-padding: 0 10;
 }
 
 .activity {
-    -fx-background-radius: 999;
-    -fx-border-radius: 999, 999;
-    -fx-padding: 3 14 3 14;
-    -fx-max-height: 28;
+    -fx-padding: 3 18 3 18;
+    -fx-min-height: 34;
+    -fx-max-height: 34;
 }
 
 .scheme {
     -fx-text-fill: -lj-text-2;
+    -fx-font-size: 12.5px;
+}
+
+.scheme-target {
+    -fx-font-family: "Geist SemiBold";
+    -fx-text-fill: -lj-text;
+    -fx-font-size: 12.5px;
+    -fx-graphic-text-gap: 6;
+}
+
+.scheme-separator {
+    -fx-text-fill: -lj-text-3;
     -fx-font-size: 12.5px;
 }
 
@@ -263,6 +339,12 @@
 
 .activity-status {
     -fx-text-fill: -lj-text;
+    -fx-font-family: "Geist Medium";
+    -fx-font-size: 12.5px;
+}
+
+.activity-time {
+    -fx-text-fill: -lj-text-3;
     -fx-font-size: 12.5px;
 }
 
@@ -313,6 +395,19 @@
 
 .tool-button.plain {
     -fx-padding: 4 7;
+}
+
+/* New Java File in the sidebar footer: a small round glass button (fill and rim with the capsules). */
+.tool-button.round {
+    -fx-min-width: 30;
+    -fx-min-height: 30;
+    -fx-pref-width: 30;
+    -fx-pref-height: 30;
+    -fx-padding: 0;
+}
+
+.tool-button.round:hover {
+    -fx-background-color: -lj-pressed;
 }
 
 .tool-button:hover .icon-filled,
@@ -409,43 +504,54 @@
 
 /* ---------- Sidebar ---------- */
 
-.window-split {
-    -fx-background-color: -lj-editor;
-    -fx-padding: 0;
-}
-
-.window-split > .split-pane-divider {
-    -fx-background-color: -lj-border;
-    -fx-padding: 0 0.5 0 0.5;
-}
-
 .sidebar {
-    -fx-background-color: -lj-chrome;
+    -fx-background-color: transparent;
 }
 
 .sidebar-header {
-    -fx-padding: 6 8 6 8;
+    -fx-background-color: transparent;
+    -fx-padding: 8 8 6 8;
+}
+
+.navigator-strip {
+    -fx-padding: 2 8 6 8;
     -fx-border-color: transparent transparent -lj-border transparent;
 }
 
 .navigator-tab {
     -fx-background-color: transparent;
-    -fx-background-radius: 6;
-    -fx-text-fill: -lj-text-3;
-    -fx-font-size: 12.5px;
-    -fx-padding: 4 10;
-    -fx-graphic-text-gap: 6;
+    -fx-background-radius: 7;
+    -fx-padding: 6 0;
     -fx-cursor: hand;
+}
+
+.navigator-tab .icon-stroked {
+    -fx-stroke: -lj-text-3;
+    -fx-stroke-width: 1.4;
 }
 
 .navigator-tab:hover {
     -fx-background-color: -lj-hover;
-    -fx-text-fill: -lj-text-2;
+}
+
+.navigator-tab:hover .icon-stroked {
+    -fx-stroke: -lj-text;
 }
 
 .navigator-tab:selected {
-    -fx-background-color: -lj-pressed;
-    -fx-text-fill: -lj-text;
+    -fx-background-color: -lj-selected-rim, linear-gradient(to bottom, -lj-selected-top, -lj-selected-bottom);
+    -fx-background-insets: 0, 1;
+    -fx-background-radius: 8, 7;
+}
+
+.navigator-tab:selected .icon-stroked {
+    -fx-stroke: -lj-accent;
+}
+
+.navigator-tab:focus-visible {
+    -fx-border-color: -lj-accent;
+    -fx-border-radius: 7;
+    -fx-border-width: 1.5;
 }
 
 .navigator-tab:disabled {
@@ -485,7 +591,9 @@
 }
 
 .tree-view > .virtual-flow > .clipped-container > .sheet > .tree-cell:filled:selected {
-    -fx-background-color: -lj-row-selected;
+    -fx-background-color: -lj-selected-rim, linear-gradient(to bottom, -lj-selected-top, -lj-selected-bottom);
+    -fx-background-insets: 0, 1;
+    -fx-background-radius: 8, 7;
     -fx-text-fill: -lj-text;
 }
 
@@ -495,19 +603,24 @@
 }
 
 .sidebar-footer {
-    -fx-padding: 8;
+    -fx-padding: 8 10 10 10;
     -fx-border-color: -lj-border transparent transparent transparent;
 }
 
+/* Pill-shaped; the left padding leaves room for the filter icon (Icons.filterBox). */
 .filter-field {
     -fx-background-color: -lj-editor;
-    -fx-background-radius: 6;
+    -fx-background-radius: 999;
     -fx-border-color: -lj-border;
-    -fx-border-radius: 6;
+    -fx-border-radius: 999;
     -fx-text-fill: -lj-text;
     -fx-prompt-text-fill: -lj-text-3;
     -fx-font-size: 12.5px;
-    -fx-padding: 5 10;
+    -fx-padding: 5 12 5 28;
+}
+
+.icon-filter {
+    -fx-stroke: -lj-text-3;
 }
 
 .filter-field:focused {
@@ -555,20 +668,19 @@
 }
 
 .tab-pane > .tab-header-area {
-    -fx-padding: 0;
+    -fx-padding: 8 10 2 10;
 }
 
 .tab-pane > .tab-header-area > .tab-header-background {
-    -fx-background-color: -lj-border, -lj-chrome;
-    -fx-background-insets: 0, 0 0 1 0;
+    -fx-background-color: -lj-editor;
 }
 
+/* The right inset leaves a gap between tabs. */
 .tab-pane > .tab-header-area > .headers-region > .tab {
     -fx-background-color: transparent;
-    -fx-background-insets: 0;
-    -fx-background-radius: 0;
-    -fx-border-color: transparent -lj-border transparent transparent;
-    -fx-padding: 8 10 8 12;
+    -fx-background-insets: 0 4 0 0;
+    -fx-background-radius: 9;
+    -fx-padding: 5 14 5 10;
 }
 
 .tab-pane > .tab-header-area > .headers-region > .tab:hover {
@@ -576,7 +688,9 @@
 }
 
 .tab-pane > .tab-header-area > .headers-region > .tab:selected {
-    -fx-background-color: -lj-editor;
+    -fx-background-color: -lj-glass-rim, linear-gradient(to bottom, -lj-glass-top, -lj-glass-bottom);
+    -fx-background-insets: 0 4 0 0, 1 5 1 1;
+    -fx-background-radius: 9, 8;
 }
 
 .tab-pane > .tab-header-area > .headers-region > .tab > .tab-container > .tab-label {
@@ -626,22 +740,24 @@
     -fx-font-size: 12px;
 }
 
+/* Xcode's symbol squares: C for a class, M for a method, filled with the syntax colour. */
 .symbol-badge {
     -fx-font-family: "Geist SemiBold";
-    -fx-font-size: 9px;
+    -fx-font-size: 9.5px;
+    -fx-text-fill: -lj-editor;
     -fx-background-radius: 3;
-    -fx-background-color: -lj-hover;
     -fx-padding: 0 3 0 3;
-    -fx-min-width: 14;
+    -fx-min-width: 15;
+    -fx-min-height: 15;
     -fx-alignment: center;
 }
 
 .symbol-badge.class {
-    -fx-text-fill: -lj-syntax-type;
+    -fx-background-color: -lj-syntax-type;
 }
 
 .symbol-badge.method {
-    -fx-text-fill: -lj-syntax-method;
+    -fx-background-color: -lj-syntax-method;
 }
 
 .code-area {
@@ -707,6 +823,488 @@
 
 .code-area .annotation {
     -fx-fill: -lj-syntax-annotation;
+}
+
+/* ---------- Source Control navigator (GitPane) ---------- */
+
+.git-header {
+    -fx-padding: 8 6 2 14;
+}
+
+.git-branch {
+    -fx-font-family: "Geist SemiBold";
+    -fx-text-fill: -lj-text;
+    -fx-graphic-text-gap: 7;
+}
+
+.git-sync,
+.git-count {
+    -fx-text-fill: -lj-text-3;
+    -fx-font-size: 12px;
+}
+
+/* Changed files on the Source Control tab: a count, not a problem, so grey instead of the Issues red. */
+.count-badge.neutral {
+    -fx-background-color: -lj-text-3;
+}
+
+/* Changes / History uses the console's segmented switch. */
+.git-switch-row {
+    -fx-padding: 6 10 2 10;
+}
+
+.git-section {
+    -fx-padding: 10 14 0 14;
+}
+
+.git-section-title {
+    -fx-font-family: "Geist SemiBold";
+    -fx-font-size: 12px;
+    -fx-text-fill: -lj-text-3;
+}
+
+/* Staged and Changes titles inside the change list: titles, not files, so no hover fill. */
+.sidebar .list-cell.git-group-cell {
+    -fx-padding: 8 4 2 8;
+}
+
+.sidebar .list-cell.git-group-cell:filled:hover {
+    -fx-background-color: transparent;
+}
+
+.git-file-name {
+    -fx-text-fill: -lj-text;
+}
+
+.git-file-folder {
+    -fx-text-fill: -lj-text-3;
+    -fx-font-size: 11.5px;
+}
+
+.git-status {
+    -fx-font-family: "Geist SemiBold";
+    -fx-font-size: 12px;
+    -fx-min-width: 14;
+    -fx-alignment: center;
+}
+
+.git-status.modified {
+    -fx-text-fill: -lj-warning;
+}
+
+.git-status.added,
+.git-status.untracked {
+    -fx-text-fill: -lj-ok;
+}
+
+.git-status.deleted,
+.git-status.conflict {
+    -fx-text-fill: -lj-error;
+}
+
+.git-status.renamed {
+    -fx-text-fill: -lj-accent;
+}
+
+/* Stage (+) and Unstage (-) at the end of a row, shown on hover and on the selected row. */
+.git-row-action {
+    -fx-background-color: transparent;
+    -fx-background-radius: 5;
+    -fx-padding: 3;
+    -fx-cursor: hand;
+}
+
+.git-row-action:hover {
+    -fx-background-color: -lj-pressed;
+}
+
+.git-row-action .icon-stroked {
+    -fx-stroke: -lj-text-2;
+}
+
+.git-row-action:hover .icon-stroked {
+    -fx-stroke: -lj-text;
+}
+
+/* Text buttons: Stage All, Unstage All, Load More Commits, back to History. */
+.git-link {
+    -fx-background-color: transparent;
+    -fx-background-radius: 5;
+    -fx-text-fill: -lj-accent;
+    -fx-font-size: 12px;
+    -fx-padding: 2 6;
+    -fx-graphic-text-gap: 3;
+    -fx-cursor: hand;
+}
+
+.git-link:hover {
+    -fx-background-color: -lj-hover;
+}
+
+.git-link:focus-visible {
+    -fx-border-color: -lj-accent;
+    -fx-border-radius: 5;
+}
+
+.git-link .icon-stroked {
+    -fx-stroke: -lj-accent;
+}
+
+.git-link:disabled {
+    -fx-opacity: 0.4;
+}
+
+.git-commit-box {
+    -fx-padding: 8 10 10 10;
+    -fx-border-color: -lj-border transparent transparent transparent;
+}
+
+.git-message {
+    -fx-background-color: -lj-border, -lj-editor;
+    -fx-background-insets: 0, 1;
+    -fx-background-radius: 8, 7;
+    -fx-text-fill: -lj-text;
+    -fx-prompt-text-fill: -lj-text-3;
+    -fx-font-size: 12.5px;
+}
+
+.git-message:focused {
+    -fx-background-color: -lj-accent, -lj-editor;
+}
+
+.git-message .content {
+    -fx-background-color: transparent;
+    -fx-padding: 4 6;
+}
+
+/* Commit and Initialize Repository: the pane's one action, solid like the welcome screen's Open. */
+.git-action {
+    -fx-background-color: -lj-accent-solid;
+    -fx-background-radius: 7;
+    -fx-text-fill: -lj-on-accent;
+    -fx-font-family: "Geist Medium";
+    -fx-font-size: 12.5px;
+    -fx-padding: 5 14;
+    -fx-cursor: hand;
+}
+
+.git-action:hover {
+    -fx-background-color: -lj-accent-solid-hover;
+}
+
+.git-action:focus-visible {
+    -fx-border-color: -lj-text;
+    -fx-border-radius: 7;
+    -fx-border-width: 1.5;
+}
+
+.git-action:disabled {
+    -fx-opacity: 0.4;
+}
+
+.git-commit-subject {
+    -fx-text-fill: -lj-text;
+    -fx-font-size: 12.5px;
+}
+
+.git-commit-id {
+    -fx-font-family: "Geist Mono";
+    -fx-font-size: 11px;
+    -fx-text-fill: -lj-text-3;
+}
+
+.git-commit-meta {
+    -fx-font-size: 11.5px;
+    -fx-text-fill: -lj-text-3;
+}
+
+.git-load-more-row {
+    -fx-padding: 2 8 10 8;
+}
+
+.git-back-row {
+    -fx-padding: 6 8 0 6;
+}
+
+/* The commit message body, under the subject and author; it scrolls when long. */
+.git-detail-scroll {
+    -fx-padding: 4 14 2 14;
+}
+
+.git-detail-scroll,
+.git-detail-scroll > .viewport {
+    -fx-background-color: transparent;
+}
+
+.git-detail {
+    -fx-padding: 6 14 2 14;
+}
+
+.git-detail-subject {
+    -fx-font-family: "Geist SemiBold";
+    -fx-text-fill: -lj-text;
+}
+
+.git-detail-body {
+    -fx-text-fill: -lj-text-2;
+    -fx-font-size: 12.5px;
+}
+
+.git-detail-meta {
+    -fx-text-fill: -lj-text-3;
+    -fx-font-size: 11.5px;
+}
+
+.git-state {
+    -fx-padding: 18 16;
+}
+
+/* ---------- Comparison (ComparisonView): a read-only file with its changes marked ---------- */
+
+.comparison,
+.comparison-header {
+    -fx-background-color: -lj-editor;
+}
+
+.comparison-header {
+    -fx-padding: 8 16 8 16;
+    -fx-border-color: transparent transparent -lj-border transparent;
+}
+
+.comparison-title {
+    -fx-font-family: "Geist SemiBold";
+    -fx-text-fill: -lj-text;
+    -fx-graphic-text-gap: 7;
+}
+
+.comparison-count {
+    -fx-font-family: "Geist Mono";
+    -fx-font-size: 12px;
+}
+
+.comparison-count.added {
+    -fx-text-fill: -lj-ok;
+}
+
+.comparison-count.removed {
+    -fx-text-fill: -lj-error;
+}
+
+.comparison-detail {
+    -fx-text-fill: -lj-text-3;
+    -fx-font-size: 12px;
+}
+
+/* Open File: a quiet outlined button, so it doesn't compete with the code. */
+.comparison-button {
+    -fx-background-color: -lj-hover;
+    -fx-background-radius: 7;
+    -fx-border-color: -lj-border;
+    -fx-border-radius: 7;
+    -fx-text-fill: -lj-text;
+    -fx-font-family: "Geist Medium";
+    -fx-font-size: 12.5px;
+    -fx-padding: 3 12;
+    -fx-cursor: hand;
+}
+
+.comparison-button:hover {
+    -fx-background-color: -lj-pressed;
+}
+
+.comparison-button:focus-visible {
+    -fx-border-color: -lj-accent;
+}
+
+.comparison-message {
+    -fx-padding: 24 18;
+}
+
+/* Lines touch, so a run of added or removed lines reads as one block. */
+.comparison-code .paragraph-box {
+    -fx-padding: 0;
+}
+
+.comparison-code .paragraph-text {
+    -fx-padding: 2 0 2 10;
+}
+
+.comparison-code .diff-added {
+    -fx-background-color: -lj-diff-added-line;
+}
+
+.comparison-code .diff-removed {
+    -fx-background-color: -lj-diff-removed-line;
+}
+
+.diff-gutter.added {
+    -fx-background-color: -lj-diff-added-gutter;
+}
+
+.diff-gutter.removed {
+    -fx-background-color: -lj-diff-removed-gutter;
+}
+
+.diff-number {
+    -fx-text-fill: -lj-gutter;
+    -fx-font-size: 12.5px;
+    -fx-padding: 2 0 2 0;
+}
+
+.diff-sign {
+    -fx-min-width: 22;
+    -fx-alignment: center;
+    -fx-font-size: 12.5px;
+    -fx-padding: 2 0 2 0;
+}
+
+.diff-gutter.added .diff-sign {
+    -fx-text-fill: -lj-ok;
+}
+
+.diff-gutter.removed .diff-sign {
+    -fx-text-fill: -lj-error;
+}
+
+/* ---------- Build errors in the code: line tint, squiggle, message after the code ---------- */
+
+.mark-line.error {
+    -fx-fill: -lj-error-line;
+}
+
+.mark-line.warning {
+    -fx-fill: -lj-warning-line;
+}
+
+.squiggle {
+    -fx-fill: transparent;
+    -fx-stroke-width: 1.2;
+}
+
+.squiggle.error {
+    -fx-stroke: -lj-error;
+}
+
+.squiggle.warning {
+    -fx-stroke: -lj-warning;
+}
+
+.inline-diagnostic {
+    -fx-font-size: 12px;
+    -fx-padding: 1 8 1 6;
+    -fx-background-radius: 6;
+    -fx-border-radius: 6;
+    -fx-graphic-text-gap: 6;
+    -fx-max-width: 560;
+}
+
+.inline-diagnostic.error {
+    -fx-background-color: -lj-error-pill;
+    -fx-border-color: -lj-error-rim;
+    -fx-text-fill: -lj-error;
+}
+
+.inline-diagnostic.warning {
+    -fx-background-color: -lj-warning-pill;
+    -fx-border-color: -lj-warning-rim;
+    -fx-text-fill: -lj-warning;
+}
+
+.bracket-match {
+    -fx-fill: -lj-row-selected;
+    -fx-stroke: -lj-selected-rim;
+    -fx-stroke-width: 1;
+    -fx-stroke-type: inside;
+}
+
+.bracket-unmatched {
+    -fx-fill: -lj-diff-removed-gutter;
+    -fx-stroke: -lj-error;
+    -fx-stroke-width: 1;
+    -fx-stroke-type: inside;
+}
+
+/* ---------- Go to Line prompt (solid overlay, never glass over code) ---------- */
+
+.goto-bar {
+    -fx-background-color: -lj-overlay-rim, -lj-overlay;
+    -fx-background-insets: 0, 1;
+    -fx-background-radius: 10, 9;
+    -fx-padding: 10 12;
+    -fx-effect: dropshadow(gaussian, -lj-overlay-shadow, 18, 0, 0, 6);
+}
+
+.goto-title {
+    -fx-font-family: "Geist SemiBold";
+    -fx-font-size: 12.5px;
+    -fx-text-fill: -lj-text;
+}
+
+.goto-range {
+    -fx-font-family: "Geist Mono";
+    -fx-font-size: 11.5px;
+    -fx-text-fill: -lj-text-3;
+}
+
+.goto-field {
+    -fx-background-color: -lj-overlay-rim, -lj-editor;
+    -fx-background-insets: 0, 1;
+    -fx-background-radius: 7, 6;
+    -fx-text-fill: -lj-text;
+    -fx-prompt-text-fill: -lj-text-3;
+    -fx-font-family: "Geist Mono";
+    -fx-font-size: 12.5px;
+    -fx-padding: 5 9;
+}
+
+.goto-field:focused {
+    -fx-background-color: -lj-accent, -lj-editor;
+}
+
+.goto-go {
+    -fx-background-color: -lj-accent-solid;
+    -fx-background-radius: 7;
+    -fx-text-fill: -lj-on-accent;
+    -fx-font-family: "Geist Medium";
+    -fx-font-size: 12.5px;
+    -fx-padding: 5 12;
+    -fx-cursor: hand;
+}
+
+.goto-go:hover {
+    -fx-background-color: -lj-accent-solid-hover;
+}
+
+.goto-go:focus-visible {
+    -fx-background-color: -lj-text, -lj-accent-solid;
+    -fx-background-insets: 0, 2;
+    -fx-background-radius: 7, 5;
+}
+
+.goto-cancel {
+    -fx-background-color: -lj-hover;
+    -fx-background-radius: 7;
+    -fx-border-color: -lj-border;
+    -fx-border-radius: 7;
+    -fx-text-fill: -lj-text-2;
+    -fx-font-size: 12.5px;
+    -fx-padding: 4 10;
+    -fx-cursor: hand;
+}
+
+.goto-cancel:hover {
+    -fx-background-color: -lj-pressed;
+    -fx-text-fill: -lj-text;
+}
+
+.goto-cancel:focus-visible {
+    -fx-border-color: -lj-accent;
+}
+
+.goto-error {
+    -fx-text-fill: -lj-error;
+    -fx-font-size: 11.5px;
+    -fx-padding: 2 2 0 2;
 }
 
 .editor-split {
@@ -808,42 +1406,86 @@
 }
 
 .console-header {
-    -fx-background-color: -lj-chrome;
+    -fx-background-color: -lj-editor;
     -fx-padding: 3 6 3 14;
     -fx-border-color: transparent transparent -lj-border transparent;
 }
 
-.console-title {
-    -fx-font-family: "Geist SemiBold";
-    -fx-text-fill: -lj-text-2;
-    -fx-font-size: 12px;
-}
-
-.console-header > .button {
+/* Console and Terminal tabs in the bottom panel; the selected one is a pill. The Console dot shows
+   how the last build or run went. */
+.panel-tab {
     -fx-background-color: transparent;
-    -fx-background-radius: 6;
-    -fx-text-fill: -lj-text-2;
+    -fx-background-radius: 999;
+    -fx-text-fill: -lj-text-3;
+    -fx-font-family: "Geist SemiBold";
     -fx-font-size: 12px;
-    -fx-padding: 3 9;
+    -fx-padding: 3 11 3 9;
+    -fx-graphic-text-gap: 7;
     -fx-cursor: hand;
 }
 
-.console-header > .button:hover {
-    -fx-background-color: -lj-hover;
+.panel-tab:hover {
     -fx-text-fill: -lj-text;
 }
 
-.console-header > .button:disabled {
-    -fx-opacity: 0.4;
+.panel-tab:selected {
+    -fx-background-color: -lj-pressed;
+    -fx-text-fill: -lj-text;
 }
+
+.panel-tab .icon-stroked {
+    -fx-stroke: -lj-text-3;
+}
+
+.panel-tab:selected .icon-stroked,
+.panel-tab:hover .icon-stroked {
+    -fx-stroke: -lj-text;
+}
+
+.panel-tab:focus-visible {
+    -fx-border-color: -lj-accent;
+    -fx-border-radius: 999;
+    -fx-border-width: 1.5;
+}
+
+.console-dot {
+    -fx-background-color: -lj-text-3;
+    -fx-background-radius: 999;
+    -fx-min-width: 7;
+    -fx-min-height: 7;
+    -fx-max-width: 7;
+    -fx-max-height: 7;
+}
+
+.console-dot.running {
+    -fx-background-color: -lj-accent;
+}
+
+.console-dot.ok {
+    -fx-background-color: -lj-ok;
+}
+
+.console-dot.error {
+    -fx-background-color: -lj-error;
+}
+
 
 #console-output {
     -fx-font-size: 13px;
     -fx-padding: 8 16 8 16;
 }
 
-#console-output .caret {
-    -fx-stroke: transparent;
+/* Console and terminal output keep about six lines on a small window, so the panel cannot be squeezed
+   until only the prompt line shows. */
+.transcript {
+    -fx-min-height: 132;
+}
+
+/* Shown only while input is on, where the next typed character goes; same caret as the editor. */
+#console-output .caret,
+.terminal-output .caret {
+    -fx-stroke: -lj-accent;
+    -fx-stroke-width: 2;
 }
 
 #console-output .selection {
@@ -863,28 +1505,92 @@
     -fx-fill: -lj-text-3;
 }
 
-#console-input {
-    -fx-background-color: -lj-border, -lj-editor;
-    -fx-background-insets: 0, 1 0 0 0;
-    -fx-background-radius: 0;
+/* What the user typed into the program, so their half of the conversation reads apart from its output. */
+#console-output .console-input {
+    -fx-fill: -lj-accent;
+}
+
+/* ---------- Terminal ---------- */
+
+.terminal,
+.terminal-output {
+    -fx-background-color: -lj-editor;
+}
+
+.terminal-output {
+    -fx-font-size: 13px;
+    -fx-padding: 8 16 8 16;
+}
+
+.terminal-output .selection {
+    -fx-fill: -lj-selection;
+}
+
+.terminal-output .text,
+.terminal-output .terminal-out {
+    -fx-fill: -lj-text;
+}
+
+.terminal-output .terminal-err {
+    -fx-fill: -lj-error;
+}
+
+.terminal-output .terminal-input {
+    -fx-fill: -lj-text-2;
+}
+
+.terminal-output .terminal-note {
+    -fx-fill: -lj-text-3;
+}
+
+.console-footer {
+    -fx-background-color: -lj-editor;
+    -fx-border-color: -lj-border transparent transparent transparent;
+    -fx-padding: 5 10 6 10;
+}
+
+/* All Output / Program / Build Log, like Xcode's console switch. */
+.segmented {
+    -fx-background-color: -lj-hover;
+    -fx-background-radius: 7;
+    -fx-padding: 2;
+    -fx-spacing: 2;
+}
+
+.segment {
+    -fx-background-color: transparent;
+    -fx-background-radius: 5;
+    -fx-text-fill: -lj-text-3;
+    -fx-font-size: 12px;
+    -fx-padding: 3 10;
+    -fx-cursor: hand;
+}
+
+.segment:hover {
     -fx-text-fill: -lj-text;
-    -fx-prompt-text-fill: -lj-text-3;
-    -fx-padding: 8 16;
 }
 
-#console-input:focused {
-    -fx-background-color: -lj-accent, -lj-editor;
+.segment:selected {
+    -fx-background-color: -lj-selected-rim, linear-gradient(to bottom, -lj-selected-top, -lj-selected-bottom);
+    -fx-background-insets: 0, 1;
+    -fx-background-radius: 5, 4;
+    -fx-text-fill: -lj-text;
 }
 
-#console-input:disabled {
-    -fx-opacity: 0.6;
+.console-summary {
+    -fx-font-family: "Geist Mono";
+    -fx-font-size: 11.5px;
+    -fx-text-fill: -lj-text-3;
+}
+
+.console-footer .filter-field {
+    -fx-padding: 3 12 3 28;
 }
 
 /* ---------- Status bar ---------- */
 
 .status-bar {
-    -fx-background-color: -lj-titlebar;
-    -fx-border-color: -lj-border transparent transparent transparent;
+    -fx-background-color: transparent;
     -fx-padding: 2 14 2 6;
     -fx-min-height: 28;
 }
@@ -985,4 +1691,106 @@
     -fx-background-radius: 6, 5;
     -fx-text-fill: -lj-text;
     -fx-font-size: 12px;
+}
+
+/* ---------- Code completion ---------- */
+
+.completion-popup {
+    -fx-background-color: -lj-overlay-rim, -lj-overlay;
+    -fx-background-insets: 0, 1;
+    -fx-background-radius: 9, 8;
+    -fx-padding: 1;
+    -fx-effect: dropshadow(gaussian, -lj-overlay-shadow, 18, 0.2, 0, 6);
+}
+
+.completion-list,
+.completion-list:focused {
+    -fx-background-color: transparent;
+    -fx-background-insets: 0;
+    -fx-padding: 4;
+}
+
+.completion-list .virtual-flow .clipped-container .sheet {
+    -fx-background-color: transparent;
+}
+
+.completion-cell {
+    -fx-background-color: transparent;
+    -fx-background-radius: 5;
+    -fx-padding: 0 8 0 6;
+}
+
+.completion-cell:selected {
+    -fx-background-color: -lj-row-selected;
+}
+
+.completion-name {
+    -fx-text-fill: -lj-text;
+    -fx-font-size: 13px;
+}
+
+.completion-detail {
+    -fx-text-fill: -lj-text-3;
+    -fx-font-size: 11.5px;
+}
+
+.completion-kind {
+    -fx-min-width: 20px;
+    -fx-pref-height: 18px;
+    -fx-alignment: center;
+    -fx-background-radius: 4;
+    -fx-font-size: 10.5px;
+    -fx-font-weight: bold;
+    -fx-text-fill: -lj-editor;
+}
+
+.completion-kind.method { -fx-background-color: -lj-syntax-method; }
+.completion-kind.field { -fx-background-color: -lj-syntax-type; }
+.completion-kind.variable { -fx-background-color: -lj-accent; }
+.completion-kind.class { -fx-background-color: -lj-syntax-annotation; }
+.completion-kind.package { -fx-background-color: -lj-gutter; }
+.completion-kind.keyword { -fx-background-color: -lj-syntax-keyword; }
+.completion-kind.snippet { -fx-background-color: -lj-ok; }
+
+/* ---------- Find and Replace ---------- */
+
+.find-count {
+    -fx-font-family: "Geist Mono";
+    -fx-font-size: 11.5px;
+    -fx-text-fill: -lj-text-3;
+}
+
+.find-count:empty {
+    -fx-text-fill: -lj-error;
+}
+
+.find-option {
+    -fx-background-color: transparent;
+    -fx-background-radius: 6;
+    -fx-text-fill: -lj-text-3;
+    -fx-font-family: "Geist Mono";
+    -fx-font-size: 11.5px;
+    -fx-padding: 3 6;
+    -fx-cursor: hand;
+}
+
+.find-option:hover {
+    -fx-background-color: -lj-hover;
+}
+
+.find-option:selected {
+    -fx-background-color: -lj-row-selected;
+    -fx-text-fill: -lj-accent;
+}
+
+.find-match {
+    -fx-fill: -lj-row-selected;
+    -fx-stroke: transparent;
+}
+
+.find-current {
+    -fx-fill: transparent;
+    -fx-stroke: -lj-accent;
+    -fx-stroke-width: 1.5;
+    -fx-stroke-type: inside;
 }

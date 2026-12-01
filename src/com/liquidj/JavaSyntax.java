@@ -20,6 +20,9 @@ final class JavaSyntax {
 
     record Symbol(SymbolKind kind, String name) {}
 
+    /** A class or method declaration and its 1-based line number, for the Jump Bar symbol menu. */
+    record SymbolLocation(SymbolKind kind, String name, int line) {}
+
     private static final Set<String> KEYWORDS = Set.of(
             "abstract", "assert", "boolean", "break", "byte", "case", "catch", "char", "class", "const",
             "continue", "default", "do", "double", "else", "enum", "extends", "final", "finally", "float",
@@ -122,6 +125,44 @@ final class JavaSyntax {
         List<Symbol> outermostFirst = new ArrayList<>(open);
         Collections.reverse(outermostFirst);
         return outermostFirst;
+    }
+
+    /** All class and method declarations in source order with their 1-based line numbers. */
+    static List<SymbolLocation> allSymbols(String text) {
+        String code = maskCommentsAndLiterals(text);
+        List<SymbolLocation> result = new ArrayList<>();
+        int headerStart = 0;
+        for (int i = 0; i < code.length(); i++) {
+            char ch = code.charAt(i);
+            if (ch == '{') {
+                String header = code.substring(headerStart, i);
+                Symbol symbol = symbolFor(header);
+                if (symbol != null) {
+                    int nameOffset = findSymbolOffset(header, symbol, headerStart);
+                    result.add(new SymbolLocation(symbol.kind(), symbol.name(), lineAt(code, nameOffset)));
+                }
+                headerStart = i + 1;
+            } else if (ch == '}' || ch == ';') {
+                headerStart = i + 1;
+            }
+        }
+        return result;
+    }
+
+    private static int findSymbolOffset(String header, Symbol symbol, int headerStart) {
+        int idx = header.lastIndexOf(symbol.name());
+        return idx >= 0 ? headerStart + idx : headerStart;
+    }
+
+    private static int lineAt(String text, int offset) {
+        int line = 1;
+        int limit = Math.min(offset, text.length());
+        for (int i = 0; i < limit; i++) {
+            if (text.charAt(i) == '\n') {
+                line++;
+            }
+        }
+        return line;
     }
 
     private static Symbol symbolFor(String header) {

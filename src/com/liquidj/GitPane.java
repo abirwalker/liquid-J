@@ -19,19 +19,25 @@ import javafx.application.Platform;
 import javafx.beans.binding.Bindings;
 import javafx.beans.property.BooleanProperty;
 import javafx.beans.property.ObjectProperty;
+import javafx.beans.property.ReadOnlyBooleanProperty;
+import javafx.beans.property.ReadOnlyBooleanWrapper;
 import javafx.beans.property.ReadOnlyIntegerProperty;
 import javafx.beans.property.ReadOnlyIntegerWrapper;
+import javafx.beans.property.ReadOnlyStringProperty;
+import javafx.beans.property.ReadOnlyStringWrapper;
 import javafx.beans.property.SimpleBooleanProperty;
 import javafx.beans.property.SimpleObjectProperty;
 import javafx.collections.FXCollections;
 import javafx.collections.ObservableList;
 import javafx.geometry.Orientation;
 import javafx.geometry.Pos;
+import javafx.geometry.Side;
 import javafx.scene.Node;
 import javafx.scene.control.Alert;
 import javafx.scene.control.Button;
 import javafx.scene.control.ButtonBar;
 import javafx.scene.control.ButtonType;
+import javafx.scene.control.CheckMenuItem;
 import javafx.scene.control.ContextMenu;
 import javafx.scene.control.Dialog;
 import javafx.scene.control.Label;
@@ -93,7 +99,10 @@ final class GitPane {
     private final AtomicLong generation = new AtomicLong();
     private final AtomicLong detailRequest = new AtomicLong();
     private final AtomicLong compareRequest = new AtomicLong();
+    private final AtomicLong branchRequest = new AtomicLong();
     private final ReadOnlyIntegerWrapper changeCount = new ReadOnlyIntegerWrapper(0);
+    private final ReadOnlyStringWrapper branchName = new ReadOnlyStringWrapper("");
+    private final ReadOnlyBooleanWrapper repositoryOpen = new ReadOnlyBooleanWrapper(false);
     // A command that changes the repository is running; refreshes still queue behind it on the worker.
     private final BooleanProperty busy = new SimpleBooleanProperty(false);
     private final BooleanProperty nothingStaged = new SimpleBooleanProperty(true);
@@ -105,7 +114,8 @@ final class GitPane {
     // The commit whose files are listed; null shows the history list.
     private final ObjectProperty<Git.Commit> openCommit = new SimpleObjectProperty<>();
 
-    private final Label branch = new Label();
+    private final Label branchText = new Label();
+    private final Button branchButton = new Button();
     private final Label sync = new Label();
     private final ToggleButton changesTab = new ToggleButton("Changes");
     private final ToggleButton historyTab = new ToggleButton("History");
@@ -159,6 +169,46 @@ final class GitPane {
         return changeCount.getReadOnlyProperty();
     }
 
+    /** Current branch name (or "Detached at <id>"), empty when no Git repository is open. */
+    ReadOnlyStringProperty branchNameProperty() {
+        return branchName.getReadOnlyProperty();
+    }
+
+    /** True while the open project folder is inside a Git repository. */
+    ReadOnlyBooleanProperty repositoryOpenProperty() {
+        return repositoryOpen.getReadOnlyProperty();
+    }
+
+    /** Opens a dropdown under anchor listing local branches plus New Branch. */
+    void openBranchMenu(Node anchor, Runnable openSourceControl) {
+        Path folder = project;
+        if (folder == null || busy.get() || !repositoryOpen.get()) {
+            return;
+        }
+        long current = branchRequest.incrementAndGet();
+        worker.execute(() -> {
+            List<Git.Branch> listed = null;
+            String problem = null;
+            try {
+                listed = Git.branches(folder);
+            } catch (Git.GitException e) {
+                problem = e.getMessage();
+            }
+            List<Git.Branch> branches = listed;
+            String failure = problem;
+            Platform.runLater(() -> {
+                if (branchRequest.get() != current || !folder.equals(project) || anchor.getScene() == null) {
+                    return;
+                }
+                if (failure != null) {
+                    showError("Could not list branches", failure);
+                    return;
+                }
+                showBranchMenu(anchor, branches, openSourceControl);
+            });
+        });
+    }
+
     /** Shows the repository that holds this folder; null when no project is open. */
     void show(Path folder) {
         Path normalized = folder == null ? null : folder.toAbsolutePath().normalize();
@@ -200,9 +250,16 @@ final class GitPane {
     // ---------- Layout ----------
 
     private VBox repositoryView() {
-        branch.setGraphic(Icons.branch());
-        branch.getStyleClass().add("git-branch");
-        branch.setMinWidth(0);
+        branchText.getStyleClass().add("git-branch");
+        branchText.setMinWidth(0);
+        HBox branchGraphic = new HBox(6, Icons.branch(), branchText, Icons.chevronDown());
+        branchGraphic.setAlignment(Pos.CENTER_LEFT);
+        branchButton.setId("git-branch-button");
+        branchButton.setGraphic(branchGraphic);
+        branchButton.getStyleClass().add("git-branch-button");
+        branchButton.setMinWidth(0);
+        branchButton.disableProperty().bind(busy);
+        branchButton.setOnAction(event -> openBranchMenu(branchButton, null));
         sync.getStyleClass().add("git-sync");
         // In a narrow sidebar the branch name shortens, not the counts.
         sync.setMinWidth(Region.USE_PREF_SIZE);
@@ -213,7 +270,7 @@ final class GitPane {
         reload.setOnAction(event -> refresh());
         Region spacer = new Region();
         HBox.setHgrow(spacer, Priority.ALWAYS);
-        HBox header = new HBox(6, branch, spacer, sync, reload);
+        HBox header = new HBox(6, branchButton, spacer, sync, reload);
         header.getStyleClass().add("git-header");
         header.setAlignment(Pos.CENTER_LEFT);
 
@@ -637,14 +694,19 @@ final class GitPane {
     }
 
     private void showRepository(Git.Repository repository) {
+        repositoryOpen.set(true);
         if (repository.branch() != null) {
-            branch.setText(repository.branch());
-            branch.setTooltip(new Tooltip(repository.upstream() == null
-                    ? "Branch " + repository.branch() + ", no upstream branch"
-                    : "Branch " + repository.branch() + ", tracking " + repository.upstream()));
+            branchName.set(repository.branch());
+            branchText.setText(repository.branch());
+            branchButton.setTooltip(new Tooltip(repository.upstream() == null
+                    ? "Branch " + repository.branch() + " (click to switch or create)"
+                    : "Branch " + repository.branch() + ", tracking " + repository.upstream()
+                            + " (click to switch or create)"));
         } else {
-            branch.setText("Detached at " + repository.detachedAt());
-            branch.setTooltip(new Tooltip("HEAD is not on a branch"));
+            String detached = "Detached at " + repository.detachedAt();
+            branchName.set(detached);
+            branchText.setText(detached);
+            branchButton.setTooltip(new Tooltip("HEAD is not on a branch (click to switch or create)"));
         }
         sync.setText(syncText(repository.ahead(), repository.behind()));
         sync.setVisible(!sync.getText().isEmpty());
@@ -692,6 +754,8 @@ final class GitPane {
     }
 
     private void clearRepository() {
+        repositoryOpen.set(false);
+        branchName.set("");
         rows.clear();
         staged = List.of();
         nothingStaged.set(true);
@@ -930,6 +994,102 @@ final class GitPane {
         }
         menu = next;
         menu.show(changeList, screenX, screenY);
+    }
+
+    private void showBranchMenu(Node anchor, List<Git.Branch> branches, Runnable openSourceControl) {
+        List<MenuItem> items = new ArrayList<>();
+        MenuItem create = new MenuItem("New Branch...", Icons.plus());
+        create.setOnAction(event -> createBranchDialog());
+        items.add(create);
+        items.add(new SeparatorMenuItem());
+        if (branches.isEmpty() && !branchName.get().isEmpty()) {
+            CheckMenuItem unborn = new CheckMenuItem(branchName.get());
+            unborn.setSelected(true);
+            unborn.setDisable(true);
+            items.add(unborn);
+        } else {
+            for (Git.Branch entry : branches) {
+                CheckMenuItem item = new CheckMenuItem(entry.name());
+                item.setSelected(entry.current());
+                item.setOnAction(event -> {
+                    if (!entry.current()) {
+                        switchBranch(entry.name());
+                    }
+                });
+                items.add(item);
+            }
+        }
+        if (openSourceControl != null) {
+            items.add(new SeparatorMenuItem());
+            items.add(item("Open Source Control", openSourceControl));
+        }
+        if (menu != null) {
+            menu.hide();
+        }
+        menu = new ContextMenu(items.toArray(MenuItem[]::new));
+        menu.setId("git-branch-menu");
+        menu.show(anchor, Side.BOTTOM, 0, 6);
+    }
+
+    private void switchBranch(String target) {
+        Path folder = project;
+        if (folder == null || busy.get()) {
+            return;
+        }
+        perform("Could not switch to " + target, () -> {
+            Git.switchBranch(folder, target);
+            return target;
+        }, switched -> {
+            editors.reloadCleanFiles();
+            filesChanged.run();
+            status.accept("Switched to branch " + switched);
+        });
+    }
+
+    private void createBranchDialog() {
+        Path folder = project;
+        if (folder == null || busy.get()) {
+            return;
+        }
+        TextField nameField = new TextField();
+        nameField.setId("new-branch-name");
+        nameField.setPromptText("feature/my-branch");
+        Label note = new Label("Creates a new branch from " + branchName.get() + " and switches to it.");
+        note.setWrapText(true);
+        VBox content = new VBox(8, note, nameField);
+        content.setPrefWidth(340);
+
+        ButtonType create = new ButtonType("Create Branch", ButtonBar.ButtonData.OK_DONE);
+        Dialog<ButtonType> dialog = theme.style(new Dialog<>());
+        dialog.initOwner(owner);
+        dialog.setTitle("New Branch");
+        dialog.setHeaderText("Create a new Git branch");
+        dialog.getDialogPane().setContent(content);
+        dialog.getDialogPane().getButtonTypes().addAll(create, ButtonType.CANCEL);
+        Node createButton = dialog.getDialogPane().lookupButton(create);
+        createButton.disableProperty().bind(Bindings.createBooleanBinding(
+                () -> {
+                    String raw = nameField.getText();
+                    if (raw == null || raw.isBlank()) {
+                        return true;
+                    }
+                    String trimmed = raw.strip();
+                    return trimmed.chars().anyMatch(Character::isWhitespace) || trimmed.startsWith("-");
+                },
+                nameField.textProperty()));
+        Platform.runLater(nameField::requestFocus);
+        if (dialog.showAndWait().orElse(ButtonType.CANCEL) != create) {
+            return;
+        }
+        String newName = nameField.getText().strip();
+        perform("Could not create branch " + newName, () -> {
+            Git.createBranch(folder, newName);
+            return newName;
+        }, created -> {
+            editors.reloadCleanFiles();
+            filesChanged.run();
+            status.accept("Switched to new branch " + created);
+        });
     }
 
     private void confirmDiscard(Git.Change change) {

@@ -4,4 +4,4 @@ bin/
 target/
 
 # Packaged app, downloads and build output from package.ps1
-sandbox/javafx-core/dist/
+/dist/

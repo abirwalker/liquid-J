@@ -8,6 +8,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
 import javafx.application.Platform;
 import javafx.geometry.Bounds;
+import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.control.Label;
 import javafx.scene.control.ListCell;
@@ -63,6 +64,9 @@ final class CompletionPopup {
         list.getStyleClass().add("completion-list");
         list.setFocusTraversable(false);
         list.setFixedCellSize(ROW_HEIGHT);
+        // No padding, here and in the stylesheet: the height is exactly its rows, even before the
+        // popup's first show has applied the stylesheet. The frame around it holds the spacing.
+        list.setPadding(Insets.EMPTY);
         list.setPrefWidth(460);
         list.setCellFactory(view -> new SuggestionCell());
         list.setOnMouseClicked(event -> {
@@ -201,7 +205,8 @@ final class CompletionPopup {
         list.getItems().setAll(items);
         list.getSelectionModel().select(0);
         list.scrollTo(0);
-        list.setPrefHeight(Math.min(items.size(), VISIBLE_ROWS) * ROW_HEIGHT + 2);
+        list.setPrefHeight(Math.min(items.size(), VISIBLE_ROWS) * ROW_HEIGHT);
+        list.setMinHeight(Region.USE_PREF_SIZE);
         place();
     }
 

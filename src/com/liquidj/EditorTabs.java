@@ -10,34 +10,45 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.stream.Stream;
 import javafx.application.Platform;
 import javafx.beans.binding.Bindings;
 import javafx.beans.binding.BooleanBinding;
+import javafx.beans.binding.DoubleBinding;
+import javafx.beans.binding.StringBinding;
+import javafx.beans.property.DoubleProperty;
 import javafx.beans.property.ReadOnlyBooleanProperty;
 import javafx.beans.property.ReadOnlyBooleanWrapper;
 import javafx.beans.property.ReadOnlyStringProperty;
 import javafx.beans.property.ReadOnlyStringWrapper;
+import javafx.beans.property.SimpleDoubleProperty;
 import javafx.css.PseudoClass;
 import javafx.geometry.Bounds;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
+import javafx.geometry.Side;
 import javafx.scene.Node;
 import javafx.scene.Scene;
 import javafx.scene.control.Alert;
 import javafx.scene.control.Button;
 import javafx.scene.control.ButtonBar;
 import javafx.scene.control.ButtonType;
+import javafx.scene.control.ContextMenu;
+import javafx.scene.control.CustomMenuItem;
 import javafx.scene.control.IndexRange;
 import javafx.scene.control.Label;
+import javafx.scene.control.MenuItem;
+import javafx.scene.control.SeparatorMenuItem;
 import javafx.scene.control.Tab;
 import javafx.scene.control.TabPane;
 import javafx.scene.control.TextField;
 import javafx.scene.control.Tooltip;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyEvent;
+import javafx.scene.input.ScrollEvent;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Pane;
 import javafx.scene.layout.Priority;
@@ -67,7 +78,11 @@ final class EditorTabs {
         "DejaVu Sans Mono",
         "Monospaced"
     );
-    static final Font CODE_FONT = Font.font(CODE_FONT_FAMILY, 13);
+    static final double DEFAULT_FONT_SIZE = 13.5;
+    static final double MIN_FONT_SIZE = 9.0;
+    static final double MAX_FONT_SIZE = 27.0;
+    private static final double ZOOM_STEP = 1.5;
+    static final Font CODE_FONT = Font.font(CODE_FONT_FAMILY, DEFAULT_FONT_SIZE);
 
     private static final PseudoClass CURRENT_LINE = PseudoClass.getPseudoClass(
         "current"
@@ -77,6 +92,20 @@ final class EditorTabs {
     // The editor gets slow on huge files; student sources are far below this.
     private static final long MAX_FILE_BYTES = 2 * 1024 * 1024;
     private static final int MAX_VISITS = 100;
+
+    private final DoubleProperty fontSize = new SimpleDoubleProperty(DEFAULT_FONT_SIZE);
+    private final StringBinding areaStyle = Bindings.createStringBinding(
+        () -> String.format(Locale.ROOT, "-fx-font-family: '%s'; -fx-font-size: %.1fpx;", CODE_FONT_FAMILY, fontSize.get()),
+        fontSize
+    );
+    private final StringBinding gutterStyle = Bindings.createStringBinding(
+        () -> String.format(Locale.ROOT, "-fx-font-family: '%s'; -fx-font-size: %.1fpx;", CODE_FONT_FAMILY, Math.max(8.5, fontSize.get() - 1.0)),
+        fontSize
+    );
+    private final DoubleBinding gutterWidth = Bindings.createDoubleBinding(
+        () -> Math.max(8.5, fontSize.get() - 1.0) * 0.62 * 4 + 28,
+        fontSize
+    );
 
     private final TabPane pane = new TabPane();
     private final StackPane root;
@@ -102,6 +131,11 @@ final class EditorTabs {
         new ReadOnlyBooleanWrapper(false);
     // Errors and warnings from the last build, for tabs open now and tabs opened later.
     private List<JavaRunner.Diagnostic> diagnostics = List.of();
+    private Runnable onReformatAction;
+
+    void setOnReformatAction(Runnable action) {
+        this.onReformatAction = action;
+    }
 
     EditorTabs(Theme theme) {
         this.theme = theme;
@@ -143,6 +177,39 @@ final class EditorTabs {
         StackPane.setAlignment(findBar.node(), Pos.TOP_RIGHT);
         StackPane.setMargin(findBar.node(), new Insets(46, 16, 0, 16));
         root.getStyleClass().add("editor-area");
+        fontSize.addListener((obs, old, now) -> {
+            for (FileTab tab : fileTabs()) {
+                Platform.runLater(tab::redrawAfterZoom);
+            }
+        });
+    }
+
+    DoubleProperty fontSizeProperty() {
+        return fontSize;
+    }
+
+    void setFontSize(double size) {
+        fontSize.set(clampFontSize(size));
+    }
+
+    void zoomIn() {
+        setFontSize(fontSize.get() + ZOOM_STEP);
+    }
+
+    void zoomOut() {
+        setFontSize(fontSize.get() - ZOOM_STEP);
+    }
+
+    void resetZoom() {
+        fontSize.set(DEFAULT_FONT_SIZE);
+    }
+
+    private static double clampFontSize(double size) {
+        if (Double.isNaN(size) || Double.isInfinite(size)) {
+            return DEFAULT_FONT_SIZE;
+        }
+        double snapped = Math.rint(size * 2.0) / 2.0;
+        return Math.max(MIN_FONT_SIZE, Math.min(MAX_FONT_SIZE, snapped));
     }
 
     Node node() {
@@ -215,6 +282,25 @@ final class EditorTabs {
         });
     }
 
+    /**
+     * Opens the file with the caret at the 1-based line and column and the line in the middle of
+     * the view. Column 0 means javac did not point at one: the caret goes to the line's first word.
+     */
+    void showProblem(Path file, int line, int column) {
+        openTab(file).ifPresent(tab -> {
+            CodeArea area = tab.area;
+            int paragraph = Math.max(0, Math.min(line - 1, area.getParagraphs().size() - 1));
+            String text = area.getParagraph(paragraph).getText();
+            int indent = 0;
+            while (indent < text.length() && Character.isWhitespace(text.charAt(indent))) {
+                indent++;
+            }
+            area.moveTo(paragraph, column > 0 ? Math.min(column - 1, text.length()) : indent);
+            area.showParagraphAtCenter(paragraph);
+            area.requestFocus();
+        });
+    }
+
     /** Find (Ctrl+F) or, with replace, Find and Replace (Ctrl+H) in the active file. */
     void find(boolean replace) {
         hideGoToLine(false);
@@ -240,13 +326,19 @@ final class EditorTabs {
         });
     }
 
-    /** Re-indents the selected lines, or the whole file when nothing is selected. */
-    void reformat() {
-        activeTab().ifPresent(tab -> {
-            boolean selection = tab.area.getSelection().getLength() > 0;
-            int[] lines = selection ? tab.selectedLines() : new int[] {0, tab.area.getParagraphs().size() - 1};
-            tab.applyLineEdits(CodeActions.reformat(tab.area.getText(), lines[0], lines[1]), selection ? lines : null);
-        });
+    /** Re-indents and formats the selected lines, or the whole file when nothing is selected. Returns changed lines, or -1 if no tab is open. */
+    int reformat() {
+        Optional<FileTab> active = activeTab();
+        if (active.isEmpty()) {
+            return -1;
+        }
+        FileTab tab = active.get();
+        boolean selection = tab.area.getSelection().getLength() > 0;
+        int[] lines = selection ? tab.selectedLines() : new int[] {0, tab.area.getParagraphs().size() - 1};
+        List<CodeActions.LineEdit> edits = CodeActions.reformat(tab.area.getText(), lines[0], lines[1], tab.java);
+        tab.applyLineEdits(edits, selection ? lines : null);
+        tab.area.requestFocus();
+        return edits.size();
     }
 
     /** Opens the Go to Line prompt over the active editable tab. */
@@ -332,6 +424,28 @@ final class EditorTabs {
             } catch (IOException e) {
                 // Gone or unreadable now: the tab keeps its text, and saving writes it back.
                 return;
+            }
+            tab.savedText = text;
+            tab.area.replaceText(text);
+            tab.area.getUndoManager().forgetHistory();
+            tab.updateTitle();
+        }
+    }
+
+    /** After a branch switch: refreshes every clean open tab whose file on disk changed. */
+    void reloadCleanFiles() {
+        for (FileTab tab : fileTabs()) {
+            if (tab.isDirty() || !Files.isRegularFile(tab.path)) {
+                continue;
+            }
+            String text;
+            try {
+                text = Files.readString(tab.path, StandardCharsets.UTF_8).replace("\r\n", "\n");
+            } catch (IOException e) {
+                continue;
+            }
+            if (text.equals(tab.savedText)) {
+                continue;
             }
             tab.savedText = text;
             tab.area.replaceText(text);
@@ -1308,6 +1422,7 @@ final class EditorTabs {
         private int findCurrent = -1;
         private boolean drawingMarks;
         private boolean redrawPending;
+        private ContextMenu symbolMenu;
         String savedText;
 
         FileTab(Path path, String diskText) {
@@ -1317,7 +1432,7 @@ final class EditorTabs {
             this.bracketMatcher = new BracketMatcher(this.java);
             this.savedText = diskText.replace("\r\n", "\n");
 
-            area.setStyle("-fx-font-family: '" + CODE_FONT_FAMILY + "';");
+            area.styleProperty().bind(areaStyle);
             area.setParagraphGraphicFactory(this::lineNumber);
             area.setLineHighlighterOn(true);
             area.replaceText(savedText);
@@ -1352,9 +1467,20 @@ final class EditorTabs {
             }
             area.addEventFilter(KeyEvent.KEY_PRESSED, this::handleEditingKey);
             area.addEventFilter(KeyEvent.KEY_TYPED, this::handleTypedKey);
+            area.setContextMenu(buildEditorMenu());
 
             VirtualizedScrollPane<CodeArea> scroller =
                 new VirtualizedScrollPane<>(area);
+            scroller.addEventFilter(ScrollEvent.SCROLL, event -> {
+                if (event.isShortcutDown() && event.getDeltaY() != 0) {
+                    if (event.getDeltaY() > 0) {
+                        zoomIn();
+                    } else {
+                        zoomOut();
+                    }
+                    event.consume();
+                }
+            });
             markLayer.setMouseTransparent(true);
             markLayer.getStyleClass().add("mark-layer");
             Rectangle markClip = new Rectangle();
@@ -1715,15 +1841,20 @@ final class EditorTabs {
             updateJumpBar();
         }
 
+        void redrawAfterZoom() {
+            area.layout();
+            drawMarks();
+        }
+
         /** Right-aligned line number; the caret's line is brighter. */
         private Node lineNumber(int paragraph) {
             Label number = new Label(String.valueOf(paragraph + 1));
             number.getStyleClass().add("lineno");
             number.setAlignment(Pos.CENTER_RIGHT);
-            number.setStyle("-fx-font-family: '" + CODE_FONT_FAMILY + "';");
+            number.styleProperty().bind(gutterStyle);
             // Room for four digits, so the code does not shift sideways as the file grows.
             number.setMinWidth(Region.USE_PREF_SIZE);
-            number.setPrefWidth(CODE_FONT.getSize() * 0.62 * 4 + 28);
+            number.prefWidthProperty().bind(gutterWidth);
             BooleanBinding current = Bindings.createBooleanBinding(
                 () -> area.getCurrentParagraph() == paragraph,
                 area.currentParagraphProperty()
@@ -1741,7 +1872,39 @@ final class EditorTabs {
             setText(path.getFileName() + (isDirty() ? "  ●" : ""));
         }
 
-        /** project > src > Main.java > Main > main(), following the caret. */
+        private ContextMenu buildEditorMenu() {
+            MenuItem format = new MenuItem("Reformat Code");
+            format.setOnAction(event -> {
+                if (onReformatAction != null) {
+                    onReformatAction.run();
+                } else {
+                    reformat();
+                }
+            });
+            MenuItem comment = new MenuItem("Toggle Comment");
+            comment.setOnAction(event -> toggleComment());
+            MenuItem cut = new MenuItem("Cut");
+            cut.setOnAction(event -> area.cut());
+            MenuItem copy = new MenuItem("Copy");
+            copy.setOnAction(event -> area.copy());
+            MenuItem paste = new MenuItem("Paste");
+            paste.setOnAction(event -> area.paste());
+            MenuItem selectAll = new MenuItem("Select All");
+            selectAll.setOnAction(event -> area.selectAll());
+            ContextMenu menu = new ContextMenu(
+                format,
+                comment,
+                new SeparatorMenuItem(),
+                cut,
+                copy,
+                paste,
+                new SeparatorMenuItem(),
+                selectAll
+            );
+            return menu;
+        }
+
+        /** project > src > Main.java > Main > main(), following the caret; clicking opens the symbol picker. */
         void updateJumpBar() {
             List<Node> crumbs = new ArrayList<>();
             Path shown =
@@ -1750,20 +1913,28 @@ final class EditorTabs {
                           .getFileName()
                           .resolve(projectRoot.relativize(path))
                     : path.getFileName();
+            List<JavaSyntax.Symbol> enclosing = java
+                ? JavaSyntax.symbolsAt(area.getText(), area.getCaretPosition())
+                : List.of();
             for (int i = 0; i < shown.getNameCount(); i++) {
                 boolean last = i == shown.getNameCount() - 1;
-                crumbs.add(
-                    crumb(
-                        shown.getName(i).toString(),
-                        last ? Icons.forFile(path) : null
-                    )
-                );
+                String name = shown.getName(i).toString();
+                if (last && java) {
+                    crumbs.add(
+                        symbolCrumb(
+                            name,
+                            Icons.forFile(path),
+                            enclosing.isEmpty(),
+                            null
+                        )
+                    );
+                } else {
+                    crumbs.add(crumb(name, last ? Icons.forFile(path) : null));
+                }
             }
             if (java) {
-                for (JavaSyntax.Symbol symbol : JavaSyntax.symbolsAt(
-                    area.getText(),
-                    area.getCaretPosition()
-                )) {
+                for (int i = 0; i < enclosing.size(); i++) {
+                    JavaSyntax.Symbol symbol = enclosing.get(i);
                     boolean method =
                         symbol.kind() == JavaSyntax.SymbolKind.METHOD;
                     Label kind = new Label(method ? "M" : "C");
@@ -1771,10 +1942,13 @@ final class EditorTabs {
                         "symbol-badge",
                         method ? "method" : "class"
                     );
+                    boolean lastSymbol = i == enclosing.size() - 1;
                     crumbs.add(
-                        crumb(
+                        symbolCrumb(
                             method ? symbol.name() + "()" : symbol.name(),
-                            kind
+                            kind,
+                            lastSymbol,
+                            symbol
                         )
                     );
                 }
@@ -1795,6 +1969,84 @@ final class EditorTabs {
             Label label = new Label(text, graphic);
             label.getStyleClass().add("jump-crumb");
             return label;
+        }
+
+        private Button symbolCrumb(
+            String text,
+            Node graphic,
+            boolean active,
+            JavaSyntax.Symbol activeSymbol
+        ) {
+            Button button = new Button(text, graphic);
+            button.getStyleClass().add("jump-crumb-button");
+            if (active) {
+                button.getStyleClass().add("active");
+            }
+            button.setFocusTraversable(false);
+            button.setOnAction(event -> showSymbolMenu(button, activeSymbol));
+            return button;
+        }
+
+        private void showSymbolMenu(
+            Button anchor,
+            JavaSyntax.Symbol currentSymbol
+        ) {
+            if (symbolMenu != null && symbolMenu.isShowing()) {
+                symbolMenu.hide();
+                return;
+            }
+            ContextMenu menu = new ContextMenu();
+            menu.getStyleClass().add("jump-symbol-menu");
+            List<JavaSyntax.SymbolLocation> symbols = JavaSyntax.allSymbols(
+                area.getText()
+            );
+            if (symbols.isEmpty()) {
+                MenuItem empty = new MenuItem("No classes or methods");
+                empty.setDisable(true);
+                menu.getItems().add(empty);
+            } else {
+                for (JavaSyntax.SymbolLocation sym : symbols) {
+                    boolean isMethod = sym.kind() == JavaSyntax.SymbolKind.METHOD;
+                    Label title = new Label(
+                        (isMethod ? "Method " : "Class ") +
+                            (isMethod ? sym.name() + "()" : sym.name())
+                    );
+                    title.getStyleClass().add("jump-menu-name");
+                    Region spacer = new Region();
+                    HBox.setHgrow(spacer, Priority.ALWAYS);
+                    Label line = new Label("Ln " + sym.line());
+                    line.getStyleClass().add("jump-menu-line");
+                    HBox row = new HBox(24, title, spacer, line);
+                    row.setAlignment(Pos.CENTER_LEFT);
+                    row.getStyleClass().add("jump-menu-row");
+                    if (
+                        currentSymbol != null &&
+                        currentSymbol.kind() == sym.kind() &&
+                        currentSymbol.name().equals(sym.name())
+                    ) {
+                        row.getStyleClass().add("current");
+                    }
+                    CustomMenuItem item = new CustomMenuItem(row, true);
+                    item.getStyleClass().add("jump-menu-item");
+                    item.setOnAction(e -> jumpToLine(sym.line()));
+                    menu.getItems().add(item);
+                }
+            }
+            symbolMenu = menu;
+            menu.show(anchor, Side.BOTTOM, 0, 4);
+        }
+
+        private void jumpToLine(int line) {
+            int paragraph = Math.max(
+                0,
+                Math.min(line - 1, area.getParagraphs().size() - 1)
+            );
+            String text = area.getParagraph(paragraph).getText();
+            int firstNonSpace = text.length() - text.stripLeading().length();
+            area.moveTo(paragraph, firstNonSpace);
+            area.showParagraphAtCenter(paragraph);
+            area.requestFollowCaret();
+            area.requestFocus();
         }
 
         private void handleEditingKey(KeyEvent event) {

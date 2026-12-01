@@ -50,6 +50,9 @@ final class Git {
 
     record History(List<Commit> commits, boolean more) {}
 
+    /** One local branch; current is true for HEAD's branch. */
+    record Branch(String name, boolean current) {}
+
     sealed interface Reading permits Repository, NotInstalled, NotARepository, Failed {}
 
     /** branch is null when HEAD is detached, and detachedAt is then the short commit id. upstream is null without one. */
@@ -170,6 +173,39 @@ final class Git {
     /** Creates a repository in the folder. */
     static void init(Path folder) throws GitException {
         check(run(folder, WRITE_TIMEOUT, null, List.of("init")));
+    }
+
+    /** Local branches, most recently committed first. Empty before the first commit. */
+    static List<Branch> branches(Path project) throws GitException {
+        Output listed = check(run(project, READ_TIMEOUT, null, List.of(
+                "for-each-ref", "--sort=-committerdate", "--format=%(HEAD)%00%(refname:short)", "refs/heads")));
+        List<Branch> result = new ArrayList<>();
+        for (String line : listed.out().split("\n")) {
+            int sep = line.indexOf('\0');
+            if (sep < 0) {
+                continue;
+            }
+            boolean current = line.substring(0, sep).trim().equals("*");
+            String name = line.substring(sep + 1).strip();
+            if (!name.isEmpty()) {
+                result.add(new Branch(name, current));
+            }
+        }
+        return List.copyOf(result);
+    }
+
+    /** Switches HEAD to an existing local branch; Git refuses if local changes would be overwritten. */
+    static void switchBranch(Path project, String name) throws GitException {
+        check(run(project, WRITE_TIMEOUT, null, List.of("switch", "--", name)));
+    }
+
+    /** Creates and switches to a new local branch after validating the branch name with Git. */
+    static void createBranch(Path project, String name) throws GitException {
+        Output valid = run(project, READ_TIMEOUT, null, List.of("check-ref-format", "--branch", name));
+        if (valid.exitCode() != 0) {
+            throw new GitException("'" + name + "' is not a valid Git branch name.");
+        }
+        check(run(project, WRITE_TIMEOUT, null, List.of("switch", "-c", name)));
     }
 
     /**

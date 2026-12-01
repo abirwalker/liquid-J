@@ -64,6 +64,7 @@ import javafx.stage.DirectoryChooser;
 import javafx.stage.Screen;
 import javafx.stage.Stage;
 import javafx.stage.StageStyle;
+import javafx.util.Duration;
 
 import org.fxmisc.richtext.GenericStyledArea;
 
@@ -388,9 +389,9 @@ public final class LiquidJ extends Application {
         }
         filesTab.setId("files-tab");
         filesTab.setGraphic(Icons.folderOpen());
-        filesTab.setTooltip(new Tooltip("Files (Ctrl+1)"));
+        filesTab.setTooltip(tip("Files (Ctrl+1)"));
         gitTab.setId("git-tab");
-        gitTab.setTooltip(new Tooltip("Source Control (Ctrl+2)"));
+        gitTab.setTooltip(tip("Source Control (Ctrl+2)"));
         // Changed files are not problems, so their count is grey, not red like the Issues count.
         Label changeCount = new Label();
         changeCount.getStyleClass().addAll("count-badge", "neutral");
@@ -401,7 +402,7 @@ public final class LiquidJ extends Application {
         gitGraphic.setAlignment(Pos.CENTER);
         gitTab.setGraphic(gitGraphic);
         issuesTab.setId("issues-tab");
-        issuesTab.setTooltip(new Tooltip("Issues (Ctrl+5)"));
+        issuesTab.setTooltip(tip("Issues (Ctrl+5)"));
         Label issueCount = new Label();
         issueCount.getStyleClass().add("count-badge");
         issueCount.textProperty().bind(Bindings.size(issues).asString());
@@ -543,7 +544,7 @@ public final class LiquidJ extends Application {
         consoleTab.setId("console-tab");
         terminalTab.setGraphic(Icons.terminal());
         terminalTab.setId("terminal-tab");
-        terminalTab.setTooltip(new Tooltip("Terminal (Ctrl+`)"));
+        terminalTab.setTooltip(tip("Terminal (Ctrl+`)"));
         for (ToggleButton tab : List.of(consoleTab, terminalTab)) {
             tab.setToggleGroup(panelTabs);
             tab.getStyleClass().add("panel-tab");
@@ -558,13 +559,13 @@ public final class LiquidJ extends Application {
             }
         });
 
-        Button rerun = toolButton(Icons.rerun(), "Rerun (F5)", this::rerun);
+        Button rerun = toolButton(Icons.rerun(), "Rerun (F5)\nSaves, builds and runs the last program again", this::rerun);
         rerun.disableProperty().bind(cannotRun);
-        Button clear = toolButton(Icons.trash(), "Clear Console", console::clear);
+        Button clear = toolButton(Icons.trash(), "Clear Console\nEmpties the output; a running program keeps running", console::clear);
         HBox consoleActions = new HBox(2, rerun, clear);
-        Button interrupt = toolButton(Icons.stop(), "Stop the Running Command", terminal::interrupt);
-        Button clearTerminal = toolButton(Icons.trash(), "Clear Terminal", terminal::clear);
-        Button newTerminal = toolButton(Icons.rerun(), "New Terminal", terminal::restart);
+        Button interrupt = toolButton(Icons.stop(), "Stop (Ctrl+C)\nEnds the command running in the terminal", terminal::interrupt);
+        Button clearTerminal = toolButton(Icons.trash(), "Clear Terminal\nEmpties the screen; the shell keeps running", terminal::clear);
+        Button newTerminal = toolButton(Icons.rerun(), "New Terminal\nCloses this shell and starts a fresh one in the project folder", terminal::restart);
         HBox terminalActions = new HBox(2, interrupt, clearTerminal, newTerminal);
         consoleActions.visibleProperty().bind(consoleTab.selectedProperty());
         terminalActions.visibleProperty().bind(terminalTab.selectedProperty());
@@ -572,7 +573,7 @@ public final class LiquidJ extends Application {
             actions.managedProperty().bind(actions.visibleProperty());
             actions.setAlignment(Pos.CENTER_RIGHT);
         }
-        Button hide = toolButton(Icons.windowClose(), "Hide Panel (Ctrl+J)", this::toggleConsole);
+        Button hide = toolButton(Icons.windowClose(), "Hide Panel (Ctrl+J)\nCtrl+J or View > Toggle Console brings it back", this::toggleConsole);
         for (Button button : List.of(rerun, clear, interrupt, clearTerminal, newTerminal, hide)) {
             button.getStyleClass().add("plain");
         }
@@ -675,10 +676,17 @@ public final class LiquidJ extends Application {
     private static Button captionButton(Node icon, String tooltip, Runnable action) {
         Button button = new Button(null, icon);
         button.getStyleClass().add("caption-button");
-        button.setTooltip(new Tooltip(tooltip));
+        button.setTooltip(tip(tooltip));
         button.setFocusTraversable(false);
         button.setOnAction(event -> action.run());
         return button;
+    }
+
+    /** Icon-only buttons say what they do, so their tips come up sooner than JavaFX's default second. */
+    static Tooltip tip(String text) {
+        Tooltip tooltip = new Tooltip(text);
+        tooltip.setShowDelay(Duration.millis(400));
+        return tooltip;
     }
 
     private static HBox capsule(Button... buttons) {
@@ -692,7 +700,7 @@ public final class LiquidJ extends Application {
     private static Button toolButton(Node icon, String tooltip, Runnable action) {
         Button button = new Button(null, icon);
         button.getStyleClass().add("tool-button");
-        button.setTooltip(new Tooltip(tooltip));
+        button.setTooltip(tip(tooltip));
         button.setOnAction(event -> action.run());
         return button;
     }

@@ -1210,6 +1210,103 @@
     -fx-text-fill: -lj-warning;
 }
 
+.bracket-match {
+    -fx-fill: -lj-row-selected;
+    -fx-stroke: -lj-selected-rim;
+    -fx-stroke-width: 1;
+    -fx-stroke-type: inside;
+}
+
+.bracket-unmatched {
+    -fx-fill: -lj-diff-removed-gutter;
+    -fx-stroke: -lj-error;
+    -fx-stroke-width: 1;
+    -fx-stroke-type: inside;
+}
+
+/* ---------- Go to Line prompt (solid overlay, never glass over code) ---------- */
+
+.goto-bar {
+    -fx-background-color: -lj-overlay-rim, -lj-overlay;
+    -fx-background-insets: 0, 1;
+    -fx-background-radius: 10, 9;
+    -fx-padding: 10 12;
+    -fx-effect: dropshadow(gaussian, -lj-overlay-shadow, 18, 0, 0, 6);
+}
+
+.goto-title {
+    -fx-font-family: "Geist SemiBold";
+    -fx-font-size: 12.5px;
+    -fx-text-fill: -lj-text;
+}
+
+.goto-range {
+    -fx-font-family: "Geist Mono";
+    -fx-font-size: 11.5px;
+    -fx-text-fill: -lj-text-3;
+}
+
+.goto-field {
+    -fx-background-color: -lj-overlay-rim, -lj-editor;
+    -fx-background-insets: 0, 1;
+    -fx-background-radius: 7, 6;
+    -fx-text-fill: -lj-text;
+    -fx-prompt-text-fill: -lj-text-3;
+    -fx-font-family: "Geist Mono";
+    -fx-font-size: 12.5px;
+    -fx-padding: 5 9;
+}
+
+.goto-field:focused {
+    -fx-background-color: -lj-accent, -lj-editor;
+}
+
+.goto-go {
+    -fx-background-color: -lj-accent-solid;
+    -fx-background-radius: 7;
+    -fx-text-fill: -lj-on-accent;
+    -fx-font-family: "Geist Medium";
+    -fx-font-size: 12.5px;
+    -fx-padding: 5 12;
+    -fx-cursor: hand;
+}
+
+.goto-go:hover {
+    -fx-background-color: -lj-accent-solid-hover;
+}
+
+.goto-go:focus-visible {
+    -fx-background-color: -lj-text, -lj-accent-solid;
+    -fx-background-insets: 0, 2;
+    -fx-background-radius: 7, 5;
+}
+
+.goto-cancel {
+    -fx-background-color: -lj-hover;
+    -fx-background-radius: 7;
+    -fx-border-color: -lj-border;
+    -fx-border-radius: 7;
+    -fx-text-fill: -lj-text-2;
+    -fx-font-size: 12.5px;
+    -fx-padding: 4 10;
+    -fx-cursor: hand;
+}
+
+.goto-cancel:hover {
+    -fx-background-color: -lj-pressed;
+    -fx-text-fill: -lj-text;
+}
+
+.goto-cancel:focus-visible {
+    -fx-border-color: -lj-accent;
+}
+
+.goto-error {
+    -fx-text-fill: -lj-error;
+    -fx-font-size: 11.5px;
+    -fx-padding: 2 2 0 2;
+}
+
 .editor-split {
     -fx-background-color: -lj-editor;
     -fx-padding: 0;

@@ -169,7 +169,11 @@ final class TerminalPane {
         ProcessBuilder builder = new ProcessBuilder(command()).directory(workingDir.toFile());
         Map<String, String> env = builder.environment();
         String jdkBin = Path.of(System.getProperty("java.home"), "bin").toString();
-        String path = jdkBin + java.io.File.pathSeparator + env.getOrDefault("PATH", "");
+        // A packaged IDE's own Git comes before any installed one, like its JDK.
+        Path bundledGit = Bundled.gitHome();
+        String path = jdkBin + java.io.File.pathSeparator
+                + (bundledGit == null ? "" : bundledGit.resolve("cmd") + java.io.File.pathSeparator)
+                + env.getOrDefault("PATH", "");
         // Git for Windows ships ls, cat, grep and friends. They go last, so Windows' own find and sort still win.
         Path unixTools = WINDOWS ? gitUnixTools(path) : null;
         env.put("PATH", unixTools == null ? path : path + java.io.File.pathSeparator + unixTools);

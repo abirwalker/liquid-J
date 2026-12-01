@@ -33,6 +33,7 @@ import javafx.scene.control.Button;
 import javafx.scene.control.ButtonBar;
 import javafx.scene.control.ButtonType;
 import javafx.scene.control.ContextMenu;
+import javafx.scene.control.Dialog;
 import javafx.scene.control.Label;
 import javafx.scene.control.ListCell;
 import javafx.scene.control.ListView;
@@ -40,6 +41,7 @@ import javafx.scene.control.MenuItem;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.control.SeparatorMenuItem;
 import javafx.scene.control.TextArea;
+import javafx.scene.control.TextField;
 import javafx.scene.control.ToggleButton;
 import javafx.scene.control.ToggleGroup;
 import javafx.scene.control.Tooltip;
@@ -987,12 +989,60 @@ final class GitPane {
             return;
         }
         boolean all = staged.isEmpty();
-        perform("Commit failed", () -> Git.commit(folder, text, all), id -> {
+        // On a PC where git has never been set up, ask for a name and email first instead of failing.
+        perform("Commit failed", () -> Git.hasIdentity(folder) ? "known" : "", known -> {
+            if (!known.isEmpty()) {
+                finishCommit(folder, text, all, null);
+                return;
+            }
+            String[] identity = askIdentity();
+            if (identity != null) {
+                finishCommit(folder, text, all, identity);
+            }
+        });
+    }
+
+    private void finishCommit(Path folder, String text, boolean all, String[] identity) {
+        perform("Commit failed", () -> {
+            if (identity != null) {
+                Git.setIdentity(folder, identity[0], identity[1]);
+            }
+            return Git.commit(folder, text, all);
+        }, id -> {
             if (folder.equals(project)) {
                 message.clear();
             }
             status.accept("Committed " + id);
         });
+    }
+
+    /** Name and email for commits, or null when cancelled. Saved for every repository on this PC. */
+    private String[] askIdentity() {
+        TextField name = new TextField();
+        name.setPromptText("Your name");
+        TextField email = new TextField();
+        email.setPromptText("you@example.com");
+        Label note = new Label("Git puts these on every commit. They are saved for all projects on this PC.");
+        note.setWrapText(true);
+        VBox fields = new VBox(8, note, name, email);
+        fields.setPrefWidth(360);
+
+        ButtonType save = new ButtonType("Save and Commit", ButtonBar.ButtonData.OK_DONE);
+        Dialog<ButtonType> dialog = theme.style(new Dialog<>());
+        dialog.initOwner(owner);
+        dialog.setTitle("Who Is Committing?");
+        dialog.setHeaderText("Git needs your name and email to commit");
+        dialog.getDialogPane().setContent(fields);
+        dialog.getDialogPane().getButtonTypes().addAll(save, ButtonType.CANCEL);
+        Node saveButton = dialog.getDialogPane().lookupButton(save);
+        saveButton.disableProperty().bind(Bindings.createBooleanBinding(
+                () -> name.getText().isBlank() || !email.getText().strip().matches("[^\\s@]+@[^\\s@]+"),
+                name.textProperty(), email.textProperty()));
+        Platform.runLater(name::requestFocus);
+        if (dialog.showAndWait().orElse(ButtonType.CANCEL) != save) {
+            return null;
+        }
+        return new String[] {name.getText().strip(), email.getText().strip()};
     }
 
     private void confirmInit() {

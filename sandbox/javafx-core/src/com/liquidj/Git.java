@@ -200,6 +200,23 @@ final class Git {
         return firstLine(check(run(project, READ_TIMEOUT, null, List.of("rev-parse", "--short", "HEAD"))).out());
     }
 
+    /** Whether git knows who is committing. A new PC has no name or email set, and git refuses to commit. */
+    static boolean hasIdentity(Path project) throws GitException {
+        // git var applies the same check as commit: config, GIT_AUTHOR_* variables, or a usable guess.
+        for (String ident : List.of("GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT")) {
+            if (run(project, READ_TIMEOUT, null, List.of("var", ident)).exitCode() != 0) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** Saves the name and email for every repository on this PC (git config --global), as git suggests. */
+    static void setIdentity(Path project, String name, String email) throws GitException {
+        check(run(project, WRITE_TIMEOUT, null, List.of("config", "--global", "user.name", name)));
+        check(run(project, WRITE_TIMEOUT, null, List.of("config", "--global", "user.email", email)));
+    }
+
     static void stage(Path project, Change change) throws GitException {
         check(run(project, WRITE_TIMEOUT, null, List.of("add", "-A", "--", literal(change.path()))));
     }
@@ -556,7 +573,7 @@ final class Git {
         if (!Files.isDirectory(dir)) {
             throw new GitException("Folder not found: " + dir);
         }
-        List<String> command = new ArrayList<>(List.of("git", "--no-optional-locks", "-c", "core.quotepath=off"));
+        List<String> command = new ArrayList<>(List.of(Bundled.git(), "--no-optional-locks", "-c", "core.quotepath=off"));
         command.addAll(args);
         ProcessBuilder builder = new ProcessBuilder(command).directory(dir.toFile());
         builder.environment().put("GIT_TERMINAL_PROMPT", "0");

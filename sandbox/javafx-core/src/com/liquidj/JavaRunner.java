@@ -251,7 +251,7 @@ final class JavaRunner {
     }
 
     /** Every .java file that Files shows, in or outside src/. Hidden folders and out/ are not entered. */
-    private static List<Path> javaFiles(Path projectDir) throws IOException {
+    static List<Path> javaFiles(Path projectDir) throws IOException {
         List<Path> found = new ArrayList<>();
         Files.walkFileTree(projectDir, new SimpleFileVisitor<>() {
             @Override

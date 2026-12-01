@@ -1291,6 +1291,10 @@ final class EditorTabs {
             area.selectionProperty().addListener((obs, old, now) ->
                 updateBracketMatch()
             );
+            // Before the editing keys, so Enter and Tab pick a suggestion while the list is open.
+            if (java) {
+                new CompletionPopup(area, () -> this.path, () -> projectRoot);
+            }
             area.addEventFilter(KeyEvent.KEY_PRESSED, this::handleEditingKey);
             area.addEventFilter(KeyEvent.KEY_TYPED, this::handleTypedKey);
 
@@ -1664,6 +1668,10 @@ final class EditorTabs {
         }
 
         private void handleEditingKey(KeyEvent event) {
+            // Code completion, which sees keys first, may have used this one (Enter or Tab on a suggestion).
+            if (event.isConsumed()) {
+                return;
+            }
             if (
                 event.isControlDown() || event.isAltDown() || event.isMetaDown()
             ) {
@@ -1728,6 +1736,9 @@ final class EditorTabs {
 
         /** Auto-pairs, wraps selections, steps over closers, and keeps "}" outdenting on blank lines. */
         private void handleTypedKey(KeyEvent event) {
+            if (event.isConsumed()) {
+                return;
+            }
             // Ctrl+Alt is AltGr on Windows, which types [, ], {, } on many keyboard layouts.
             boolean shortcut =
                 (event.isControlDown() ||

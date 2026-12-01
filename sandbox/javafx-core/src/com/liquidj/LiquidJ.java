@@ -295,6 +295,14 @@ public final class LiquidJ extends Application {
                 item("Select All", "Shortcut+A",
                         () -> onFocusedText(GenericStyledArea::selectAll, TextInputControl::selectAll), null),
                 new SeparatorMenuItem(),
+                item("Find...", "Shortcut+F", () -> editors.find(false), editors.noFileOpen()),
+                item("Replace...", "Shortcut+H", () -> editors.find(true), editors.noFileOpen()),
+                item("Find Next", "F3", editors::findNext, editors.noFileOpen()),
+                item("Find Previous", "Shift+F3", editors::findPrevious, editors.noFileOpen()),
+                new SeparatorMenuItem(),
+                item("Toggle Comment", "Shortcut+Slash", editors::toggleComment, editors.noFileOpen()),
+                item("Reformat Code", "Shortcut+Alt+L", editors::reformat, editors.noFileOpen()),
+                new SeparatorMenuItem(),
                 item("Go to Line...", "Shortcut+G", editors::goToLine, editors.noFileOpen()));
         CheckMenuItem lightTheme = new CheckMenuItem("Light Theme");
         lightTheme.selectedProperty().bindBidirectional(theme.lightProperty());

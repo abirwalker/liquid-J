@@ -1751,3 +1751,46 @@
 .completion-kind.package { -fx-background-color: -lj-gutter; }
 .completion-kind.keyword { -fx-background-color: -lj-syntax-keyword; }
 .completion-kind.snippet { -fx-background-color: -lj-ok; }
+
+/* ---------- Find and Replace ---------- */
+
+.find-count {
+    -fx-font-family: "Geist Mono";
+    -fx-font-size: 11.5px;
+    -fx-text-fill: -lj-text-3;
+}
+
+.find-count:empty {
+    -fx-text-fill: -lj-error;
+}
+
+.find-option {
+    -fx-background-color: transparent;
+    -fx-background-radius: 6;
+    -fx-text-fill: -lj-text-3;
+    -fx-font-family: "Geist Mono";
+    -fx-font-size: 11.5px;
+    -fx-padding: 3 6;
+    -fx-cursor: hand;
+}
+
+.find-option:hover {
+    -fx-background-color: -lj-hover;
+}
+
+.find-option:selected {
+    -fx-background-color: -lj-row-selected;
+    -fx-text-fill: -lj-accent;
+}
+
+.find-match {
+    -fx-fill: -lj-row-selected;
+    -fx-stroke: transparent;
+}
+
+.find-current {
+    -fx-fill: transparent;
+    -fx-stroke: -lj-accent;
+    -fx-stroke-width: 1.5;
+    -fx-stroke-type: inside;
+}

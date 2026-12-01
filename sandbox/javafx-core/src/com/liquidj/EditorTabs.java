@@ -86,6 +86,7 @@ final class EditorTabs {
     );
     private final Theme theme;
     private final VBox goToBar;
+    private final FindBar findBar;
     private final TextField goToInput = new TextField();
     private final Label goToRange = new Label();
     private final Label goToError = new Label();
@@ -104,6 +105,17 @@ final class EditorTabs {
 
     EditorTabs(Theme theme) {
         this.theme = theme;
+        findBar = new FindBar(new FindBar.Host() {
+            @Override
+            public CodeArea area() {
+                return activeTab().map(tab -> tab.area).orElse(null);
+            }
+
+            @Override
+            public void showMatches(List<IndexRange> matches, int current) {
+                activeTab().ifPresent(tab -> tab.showFindMatches(matches, current));
+            }
+        });
         pane.setId("editor-tabs");
         pane.setTabClosingPolicy(TabPane.TabClosingPolicy.ALL_TABS);
         pane.visibleProperty().bind(Bindings.isNotEmpty(pane.getTabs()));
@@ -111,6 +123,10 @@ final class EditorTabs {
             .selectedItemProperty()
             .addListener((obs, old, tab) -> {
                 hideGoToLine(false);
+                if (old instanceof FileTab oldTab) {
+                    oldTab.showFindMatches(List.of(), -1);
+                }
+                findBar.retarget();
                 updateStatus();
                 if (tab instanceof FileTab fileTab) {
                     recordVisit(fileTab.path);
@@ -121,9 +137,11 @@ final class EditorTabs {
         goToBar = buildGoToBar();
         Node empty = emptyState();
         empty.visibleProperty().bind(pane.visibleProperty().not());
-        root = new StackPane(empty, pane, goToBar);
+        root = new StackPane(empty, pane, goToBar, findBar.node());
         StackPane.setAlignment(goToBar, Pos.TOP_CENTER);
         StackPane.setMargin(goToBar, new Insets(46, 16, 0, 16));
+        StackPane.setAlignment(findBar.node(), Pos.TOP_RIGHT);
+        StackPane.setMargin(findBar.node(), new Insets(46, 16, 0, 16));
         root.getStyleClass().add("editor-area");
     }
 
@@ -197,12 +215,47 @@ final class EditorTabs {
         });
     }
 
+    /** Find (Ctrl+F) or, with replace, Find and Replace (Ctrl+H) in the active file. */
+    void find(boolean replace) {
+        hideGoToLine(false);
+        findBar.open(replace);
+    }
+
+    void findNext() {
+        hideGoToLine(false);
+        findBar.next();
+    }
+
+    void findPrevious() {
+        hideGoToLine(false);
+        findBar.previous();
+    }
+
+    /** Comments out the selected lines (or the caret's line), or uncomments them. */
+    void toggleComment() {
+        activeTab().ifPresent(tab -> {
+            int[] lines = tab.selectedLines();
+            tab.applyLineEdits(CodeActions.toggleComment(tab.area.getText(), lines[0], lines[1]),
+                    tab.area.getSelection().getLength() > 0 ? lines : null);
+        });
+    }
+
+    /** Re-indents the selected lines, or the whole file when nothing is selected. */
+    void reformat() {
+        activeTab().ifPresent(tab -> {
+            boolean selection = tab.area.getSelection().getLength() > 0;
+            int[] lines = selection ? tab.selectedLines() : new int[] {0, tab.area.getParagraphs().size() - 1};
+            tab.applyLineEdits(CodeActions.reformat(tab.area.getText(), lines[0], lines[1]), selection ? lines : null);
+        });
+    }
+
     /** Opens the Go to Line prompt over the active editable tab. */
     void goToLine() {
         Optional<FileTab> active = activeTab();
         if (active.isEmpty()) {
             return;
         }
+        findBar.close(false);
         int lines = active.get().area.getParagraphs().size();
         goToRange.setText("Line 1\u2013" + lines);
         clearGoToError();
@@ -1251,6 +1304,8 @@ final class EditorTabs {
         final HBox jumpBar = new HBox();
         private final BracketMatcher bracketMatcher;
         private BracketMatcher.Match bracketMatch;
+        private List<IndexRange> findMatches = List.of();
+        private int findCurrent = -1;
         private boolean drawingMarks;
         private boolean redrawPending;
         String savedText;
@@ -1392,6 +1447,53 @@ final class EditorTabs {
             drawMarks();
         }
 
+        void showFindMatches(List<IndexRange> matches, int current) {
+            findMatches = matches;
+            findCurrent = current;
+            drawMarks();
+        }
+
+        /** Lines first..last covered by the selection; a selection ending at a line's start leaves that line out. */
+        int[] selectedLines() {
+            IndexRange selection = area.getSelection();
+            int first = area.offsetToPosition(selection.getStart(), TwoDimensional.Bias.Forward).getMajor();
+            TwoDimensional.Position end = area.offsetToPosition(selection.getEnd(), TwoDimensional.Bias.Forward);
+            int last = end.getMajor();
+            if (selection.getLength() > 0 && end.getMinor() == 0 && last > first) {
+                last--;
+            }
+            return new int[] {first, last};
+        }
+
+        /**
+         * Replaces whole lines in one undo step. With lines given, those lines are selected afterwards;
+         * otherwise the caret stays on its line, moved along with its indent.
+         */
+        void applyLineEdits(List<CodeActions.LineEdit> edits, int[] lines) {
+            if (edits.isEmpty()) {
+                return;
+            }
+            int caretLine = area.getCurrentParagraph();
+            int caretColumn = area.getCaretColumn();
+            int lengthBefore = area.getParagraphLength(caretLine);
+            var change = area.createMultiChange(edits.size());
+            // Last line first, so the offsets of earlier lines stay right.
+            for (int i = edits.size() - 1; i >= 0; i--) {
+                CodeActions.LineEdit edit = edits.get(i);
+                int start = area.getAbsolutePosition(edit.line(), 0);
+                change.replaceText(start, start + area.getParagraphLength(edit.line()), edit.text());
+            }
+            change.commit();
+            if (lines != null) {
+                area.selectRange(area.getAbsolutePosition(lines[0], 0),
+                        area.getAbsolutePosition(lines[1], area.getParagraphLength(lines[1])));
+            } else {
+                int lengthAfter = area.getParagraphLength(caretLine);
+                area.moveTo(caretLine, Math.max(0, Math.min(lengthAfter, caretColumn + lengthAfter - lengthBefore)));
+            }
+            area.requestFollowCaret();
+        }
+
         private void drawMarks() {
             if (drawingMarks) {
                 redrawPending = true;
@@ -1405,6 +1507,7 @@ final class EditorTabs {
                     if (area.getScene() == null) {
                         continue;
                     }
+                    drawFindMatches();
                     if (!markers.isEmpty()) {
                         Map<Integer, List<Marker>> byLine =
                             new LinkedHashMap<>();
@@ -1439,6 +1542,33 @@ final class EditorTabs {
                 } while (redrawPending);
             } finally {
                 drawingMarks = false;
+            }
+        }
+
+        /** A box around each find match on screen; the current one stands out. */
+        private void drawFindMatches() {
+            if (findMatches.isEmpty() || area.getParagraphs().isEmpty()) {
+                return;
+            }
+            int from = area.getAbsolutePosition(area.firstVisibleParToAllParIndex(), 0);
+            int lastLine = area.lastVisibleParToAllParIndex();
+            int to = area.getAbsolutePosition(lastLine, area.getParagraphLength(lastLine));
+            for (int i = 0; i < findMatches.size(); i++) {
+                IndexRange match = findMatches.get(i);
+                if (match.getEnd() < from || match.getStart() > to) {
+                    continue;
+                }
+                boolean current = i == findCurrent;
+                area.getCharacterBoundsOnScreen(match.getStart(), match.getEnd())
+                    .map(markLayer::screenToLocal)
+                    .ifPresent(bounds -> {
+                        Rectangle box = new Rectangle(bounds.getMinX() - 1, bounds.getMinY(),
+                                bounds.getWidth() + 2, bounds.getHeight());
+                        box.setArcWidth(4);
+                        box.setArcHeight(4);
+                        box.getStyleClass().add(current ? "find-current" : "find-match");
+                        markLayer.getChildren().add(box);
+                    });
             }
         }
 

@@ -12,6 +12,7 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
@@ -49,6 +50,8 @@ final class FileActions {
     private final EditorTabs editors;
     private final ProjectTree tree;
     private final Consumer<String> status;
+    // Asked once at startup, off the JavaFX thread (see onAwtThread); long finished before the first right-click.
+    private final CompletableFuture<Boolean> trashSupported = CompletableFuture.supplyAsync(FileActions::probeTrash);
 
     FileActions(Stage stage, Theme theme, EditorTabs editors, ProjectTree tree, Consumer<String> status) {
         this.stage = stage;
@@ -74,7 +77,7 @@ final class FileActions {
         if (!isProject) {
             items.add(new SeparatorMenuItem());
             items.add(item("Rename...", "F2", () -> rename(target)));
-            items.add(item(canTrash() ? (MAC ? "Move to Trash" : "Move to Recycle Bin") : "Delete", "Delete",
+            items.add(item(trashSupported.join() ? (MAC ? "Move to Trash" : "Move to Recycle Bin") : "Delete", "Delete",
                     () -> delete(target)));
         }
         items.add(new SeparatorMenuItem());
@@ -156,7 +159,7 @@ final class FileActions {
 
     void delete(Path target) {
         String name = target.getFileName().toString();
-        boolean trash = canTrash();
+        boolean trash = trashSupported.join();
         List<String> details = new ArrayList<>();
         if (Files.isDirectory(target)) {
             details.add("Everything inside the folder goes with it.");
@@ -180,21 +183,27 @@ final class FileActions {
         if (alert.showAndWait().orElse(ButtonType.CANCEL) != confirm) {
             return;
         }
-        try {
-            if (trash) {
-                if (!Desktop.getDesktop().moveToTrash(target.toFile())) {
-                    throw new IOException("The " + bin + " refused the file.");
-                }
-            } else {
+        if (!trash) {
+            try {
                 deleteTree(target);
+            } catch (IOException | RuntimeException e) {
+                showError("Could not delete " + name, e);
+                return;
             }
-        } catch (IOException | RuntimeException e) {
-            showError("Could not delete " + name, e);
+            deleted(target, "Deleted " + name);
             return;
         }
+        onAwtThread(() -> {
+            if (!Desktop.getDesktop().moveToTrash(target.toFile())) {
+                throw new IOException("The " + bin + " refused the file.");
+            }
+        }, () -> deleted(target, "Moved " + name + " to the " + bin), e -> showError("Could not delete " + name, e));
+    }
+
+    private void deleted(Path target, String message) {
         editors.closeUnder(target);
         tree.refresh();
-        status.accept(trash ? "Moved " + name + " to the " + bin : "Deleted " + name);
+        status.accept(message);
     }
 
     private void copy(String text, String message) {
@@ -212,11 +221,41 @@ final class FileActions {
             } else if (MAC) {
                 new ProcessBuilder("open", "-R", target.toString()).start();
             } else {
-                Desktop.getDesktop().open((Files.isDirectory(target) ? target : target.getParent()).toFile());
+                Path folder = Files.isDirectory(target) ? target : target.getParent();
+                onAwtThread(() -> Desktop.getDesktop().open(folder.toFile()), () -> { },
+                        e -> showError("Could not open the folder", e));
             }
         } catch (IOException | RuntimeException e) {
             showError("Could not open the folder", e);
         }
+    }
+
+    private interface DesktopCall {
+        void run() throws IOException;
+    }
+
+    /**
+     * java.awt.Desktop starts AWT, which must not run on the JavaFX thread: mixing the two toolkits
+     * there can leave the window ignoring clicks. The call runs on a worker; the result comes back to JavaFX.
+     */
+    private static void onAwtThread(DesktopCall call, Runnable done, Consumer<Exception> failed) {
+        CompletableFuture.runAsync(() -> {
+            try {
+                call.run();
+            } catch (IOException e) {
+                throw new RuntimeException(e);
+            }
+        }).whenComplete((ignored, error) -> Platform.runLater(() -> {
+            if (error == null) {
+                done.run();
+                return;
+            }
+            Throwable cause = error.getCause() != null ? error.getCause() : error;
+            if (cause instanceof RuntimeException wrapper && wrapper.getCause() instanceof IOException io) {
+                cause = io;
+            }
+            failed.accept(cause instanceof Exception exception ? exception : new IOException(cause));
+        }));
     }
 
     /** A name dialog whose OK button stays disabled while the name has a problem, which shows in the header. */
@@ -299,8 +338,12 @@ final class FileActions {
         return folder.equals(project) ? "the project folder" : project.relativize(folder).toString();
     }
 
-    private static boolean canTrash() {
-        return Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.MOVE_TO_TRASH);
+    private static boolean probeTrash() {
+        try {
+            return Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.MOVE_TO_TRASH);
+        } catch (RuntimeException e) {
+            return false;
+        }
     }
 
     private static void deleteTree(Path target) throws IOException {

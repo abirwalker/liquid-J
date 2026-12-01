@@ -7,15 +7,21 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.stream.Stream;
 
 import javafx.beans.binding.Bindings;
 import javafx.beans.binding.BooleanBinding;
+import javafx.beans.property.ReadOnlyBooleanProperty;
+import javafx.beans.property.ReadOnlyBooleanWrapper;
 import javafx.beans.property.ReadOnlyStringProperty;
 import javafx.beans.property.ReadOnlyStringWrapper;
 import javafx.css.PseudoClass;
+import javafx.application.Platform;
+import javafx.geometry.Bounds;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.Scene;
@@ -29,17 +35,24 @@ import javafx.scene.control.Tooltip;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyEvent;
 import javafx.scene.layout.HBox;
+import javafx.scene.layout.Pane;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
+import javafx.scene.shape.Polyline;
+import javafx.scene.shape.Rectangle;
 import javafx.scene.text.Font;
 
 import org.fxmisc.flowless.VirtualizedScrollPane;
 import org.fxmisc.richtext.CodeArea;
+import org.fxmisc.richtext.model.PlainTextChange;
 import org.fxmisc.richtext.model.TwoDimensional;
 
-/** One tab per open file: loading, editing, syntax colours, unsaved-change tracking and saving. */
+/**
+ * One tab per open file: loading, editing, syntax colours, unsaved-change tracking and saving.
+ * Plus at most one read-only tab (showReadOnly) for things that are not files, like a comparison.
+ */
 final class EditorTabs {
 
     // Geist Mono is bundled (Theme.loadFonts); the rest are fallbacks if it failed to load.
@@ -52,6 +65,7 @@ final class EditorTabs {
     private static final String INDENT = "    ";
     // The editor gets slow on huge files; student sources are far below this.
     private static final long MAX_FILE_BYTES = 2 * 1024 * 1024;
+    private static final int MAX_VISITS = 100;
 
     private final TabPane pane = new TabPane();
     private final StackPane root;
@@ -59,13 +73,27 @@ final class EditorTabs {
     private final ReadOnlyStringWrapper lineEnding = new ReadOnlyStringWrapper("");
     private final Theme theme;
     private Path projectRoot;
+    // Files in the order they were shown, for Back and Forward. Closed tabs stay, so Back can reopen them.
+    private final List<Path> visits = new ArrayList<>();
+    private int visitIndex = -1;
+    private boolean navigating;
+    private final ReadOnlyBooleanWrapper canGoBack = new ReadOnlyBooleanWrapper(false);
+    private final ReadOnlyBooleanWrapper canGoForward = new ReadOnlyBooleanWrapper(false);
+    // Errors and warnings from the last build, for tabs open now and tabs opened later.
+    private List<JavaRunner.Diagnostic> diagnostics = List.of();
 
     EditorTabs(Theme theme) {
         this.theme = theme;
         pane.setId("editor-tabs");
         pane.setTabClosingPolicy(TabPane.TabClosingPolicy.ALL_TABS);
         pane.visibleProperty().bind(Bindings.isNotEmpty(pane.getTabs()));
-        pane.getSelectionModel().selectedItemProperty().addListener((obs, old, tab) -> updateStatus());
+        pane.getSelectionModel().selectedItemProperty().addListener((obs, old, tab) -> {
+            updateStatus();
+            if (tab instanceof FileTab fileTab) {
+                recordVisit(fileTab.path);
+            }
+            updateNavigation();
+        });
 
         Node empty = emptyState();
         empty.visibleProperty().bind(pane.visibleProperty().not());
@@ -100,8 +128,32 @@ final class EditorTabs {
         return activeTab().map(tab -> tab.path);
     }
 
+    ReadOnlyBooleanProperty canGoBackProperty() {
+        return canGoBack.getReadOnlyProperty();
+    }
+
+    ReadOnlyBooleanProperty canGoForwardProperty() {
+        return canGoForward.getReadOnlyProperty();
+    }
+
+    void goBack() {
+        go(-1);
+    }
+
+    void goForward() {
+        go(1);
+    }
+
     void open(Path file) {
         openTab(file).ifPresent(tab -> tab.area.requestFocus());
+    }
+
+    /** Marks the last build's errors and warnings in the code: squiggle, line tint and the message. */
+    void setDiagnostics(List<JavaRunner.Diagnostic> latest) {
+        diagnostics = List.copyOf(latest);
+        for (FileTab tab : fileTabs()) {
+            tab.showDiagnostics(diagnostics);
+        }
     }
 
     /** Opens the file and selects the given 1-based line. */
@@ -132,11 +184,53 @@ final class EditorTabs {
     }
 
     void closeActive() {
-        activeTab().ifPresent(tab -> {
-            if (confirmClose(tab)) {
-                pane.getTabs().remove(tab);
+        Tab selected = pane.getSelectionModel().getSelectedItem();
+        if (selected != null && (!(selected instanceof FileTab tab) || confirmClose(tab))) {
+            pane.getTabs().remove(selected);
+        }
+    }
+
+    /**
+     * Shows content that is not a file, read-only, in the one read-only tab; it replaces what that tab
+     * showed before. It has no unsaved state and is not a Back/Forward stop.
+     */
+    void showReadOnly(String title, String tooltip, Node icon, Node content) {
+        ReadOnlyTab tab = null;
+        for (Tab open : pane.getTabs()) {
+            if (open instanceof ReadOnlyTab readOnly) {
+                tab = readOnly;
             }
-        });
+        }
+        if (tab == null) {
+            tab = new ReadOnlyTab();
+            pane.getTabs().add(tab);
+        }
+        tab.setText(title);
+        tab.setGraphic(icon);
+        tab.getTooltip().setText(tooltip);
+        tab.setContent(content);
+        pane.getSelectionModel().select(tab);
+    }
+
+    /** After the file was changed on disk by something else: its tab shows the file as it is now. */
+    void reload(Path file) {
+        Path path = file.toAbsolutePath().normalize();
+        for (FileTab tab : fileTabs()) {
+            if (!tab.path.equals(path)) {
+                continue;
+            }
+            String text;
+            try {
+                text = Files.readString(path, StandardCharsets.UTF_8).replace("\r\n", "\n");
+            } catch (IOException e) {
+                // Gone or unreadable now: the tab keeps its text, and saving writes it back.
+                return;
+            }
+            tab.savedText = text;
+            tab.area.replaceText(text);
+            tab.area.getUndoManager().forgetHistory();
+            tab.updateTitle();
+        }
     }
 
     /** After a rename on disk: tabs for the file, or for files inside the folder, follow it. Edits are kept. */
@@ -146,6 +240,7 @@ final class EditorTabs {
                 tab.relocate(to.resolve(from.relativize(tab.path)));
             }
         }
+        visits.replaceAll(path -> path.startsWith(from) ? to.resolve(from.relativize(path)) : path);
         updateStatus();
     }
 
@@ -156,6 +251,15 @@ final class EditorTabs {
     /** After a delete: closes tabs for the file, or for files inside the folder, without asking. */
     void closeUnder(Path target) {
         pane.getTabs().removeIf(tab -> tab instanceof FileTab fileTab && fileTab.path.startsWith(target));
+        for (int i = visits.size() - 1; i >= 0; i--) {
+            if (visits.get(i).startsWith(target)) {
+                visits.remove(i);
+                if (i <= visitIndex) {
+                    visitIndex--;
+                }
+            }
+        }
+        updateNavigation();
     }
 
     /** Asks about every unsaved tab, then closes them all. Returns false if the user cancelled. */
@@ -166,7 +270,66 @@ final class EditorTabs {
             }
         }
         pane.getTabs().clear();
+        visits.clear();
+        visitIndex = -1;
+        updateNavigation();
         return true;
+    }
+
+    private void recordVisit(Path path) {
+        if (navigating || (visitIndex >= 0 && visits.get(visitIndex).equals(path))) {
+            return;
+        }
+        visits.subList(visitIndex + 1, visits.size()).clear();
+        visits.add(path);
+        if (visits.size() > MAX_VISITS) {
+            visits.remove(0);
+        }
+        visitIndex = visits.size() - 1;
+        updateNavigation();
+    }
+
+    /**
+     * Moves through the visits; files that were deleted or can no longer be opened are dropped on the way.
+     * From the read-only tab, Back first returns to the file shown before it.
+     */
+    private void go(int step) {
+        int target = onReadOnlyTab() && step < 0 ? visitIndex : visitIndex + step;
+        while (target >= 0 && target < visits.size()) {
+            Path path = visits.get(target);
+            Optional<FileTab> tab = Files.isRegularFile(path) ? openVisited(path) : Optional.empty();
+            if (tab.isPresent()) {
+                visitIndex = target;
+                tab.get().area.requestFocus();
+                break;
+            }
+            visits.remove(target);
+            if (target < visitIndex) {
+                visitIndex--;
+            }
+            if (step < 0) {
+                target--;
+            }
+        }
+        updateNavigation();
+    }
+
+    private Optional<FileTab> openVisited(Path path) {
+        navigating = true;
+        try {
+            return openTab(path);
+        } finally {
+            navigating = false;
+        }
+    }
+
+    private void updateNavigation() {
+        canGoBack.set(visitIndex > 0 || (onReadOnlyTab() && visitIndex >= 0));
+        canGoForward.set(visitIndex < visits.size() - 1);
+    }
+
+    private boolean onReadOnlyTab() {
+        return pane.getSelectionModel().getSelectedItem() instanceof ReadOnlyTab;
     }
 
     private Node emptyState() {
@@ -217,6 +380,7 @@ final class EditorTabs {
             return Optional.empty();
         }
         FileTab tab = new FileTab(path, text);
+        tab.showDiagnostics(diagnostics);
         pane.getTabs().add(tab);
         pane.getSelectionModel().select(tab);
         return Optional.of(tab);
@@ -300,8 +464,33 @@ final class EditorTabs {
         return Stream.of(families).filter(installed::contains).findFirst().orElse("Monospaced");
     }
 
+    /** One error or warning in an open file. The paragraph moves as lines are added or removed above it. */
+    private static final class Marker {
+        int paragraph;
+        final int column;
+        final boolean error;
+        final String message;
+
+        Marker(JavaRunner.Diagnostic diagnostic) {
+            paragraph = diagnostic.line() - 1;
+            column = diagnostic.column() - 1;
+            error = diagnostic.error();
+            message = diagnostic.message();
+        }
+    }
+
+    private static final class ReadOnlyTab extends Tab {
+        ReadOnlyTab() {
+            getStyleClass().add("read-only-tab");
+            setTooltip(new Tooltip());
+        }
+    }
+
     private final class FileTab extends Tab {
         Path path;
+        private final List<Marker> markers = new ArrayList<>();
+        // Drawn over the code, never taking clicks: squiggles, line tints and message pills.
+        private final Pane markLayer = new Pane();
         final CodeArea area = new CodeArea();
         // The editor works with \n only; files that used \r\n are written back with \r\n.
         final boolean windowsLineEndings;
@@ -339,10 +528,20 @@ final class EditorTabs {
             area.addEventFilter(KeyEvent.KEY_TYPED, this::handleTypedBrace);
 
             VirtualizedScrollPane<CodeArea> scroller = new VirtualizedScrollPane<>(area);
+            markLayer.setMouseTransparent(true);
+            markLayer.getStyleClass().add("mark-layer");
+            Rectangle markClip = new Rectangle();
+            markClip.widthProperty().bind(markLayer.widthProperty());
+            markClip.heightProperty().bind(markLayer.heightProperty());
+            markLayer.setClip(markClip);
+            StackPane codeView = new StackPane(scroller, markLayer);
+            // Scrolling, resizing and typing all move the text, so the marks are redrawn from it.
+            area.viewportDirtyEvents().subscribe(event -> drawMarks());
+            area.plainTextChanges().subscribe(this::shiftMarkers);
             jumpBar.getStyleClass().add("jump-bar");
             jumpBar.setAlignment(Pos.CENTER_LEFT);
-            VBox content = new VBox(jumpBar, scroller);
-            VBox.setVgrow(scroller, Priority.ALWAYS);
+            VBox content = new VBox(jumpBar, codeView);
+            VBox.setVgrow(codeView, Priority.ALWAYS);
             setContent(content);
             setGraphic(Icons.forFile(path));
             setTooltip(new Tooltip(path.toString()));
@@ -357,6 +556,121 @@ final class EditorTabs {
 
         boolean isDirty() {
             return !area.getText().equals(savedText);
+        }
+
+        void showDiagnostics(List<JavaRunner.Diagnostic> all) {
+            markers.clear();
+            for (JavaRunner.Diagnostic diagnostic : all) {
+                if (diagnostic.file().equals(path)) {
+                    markers.add(new Marker(diagnostic));
+                }
+            }
+            // After layout, so the text has positions to measure.
+            Platform.runLater(this::drawMarks);
+        }
+
+        /** Edits above a mark move it; an edit on its line removes it (the student is fixing it). */
+        private void shiftMarkers(PlainTextChange change) {
+            if (markers.isEmpty()) {
+                return;
+            }
+            int first = area.offsetToPosition(change.getPosition(), TwoDimensional.Bias.Forward).getMajor();
+            int removed = (int) change.getRemoved().chars().filter(ch -> ch == '\n').count();
+            int inserted = (int) change.getInserted().chars().filter(ch -> ch == '\n').count();
+            markers.removeIf(marker -> marker.paragraph >= first && marker.paragraph <= first + removed);
+            for (Marker marker : markers) {
+                if (marker.paragraph > first) {
+                    marker.paragraph += inserted - removed;
+                }
+            }
+            drawMarks();
+        }
+
+        private void drawMarks() {
+            markLayer.getChildren().clear();
+            if (markers.isEmpty() || area.getScene() == null) {
+                return;
+            }
+            Map<Integer, List<Marker>> byLine = new LinkedHashMap<>();
+            for (Marker marker : markers) {
+                if (marker.paragraph >= 0 && marker.paragraph < area.getParagraphs().size()) {
+                    byLine.computeIfAbsent(marker.paragraph, line -> new ArrayList<>()).add(marker);
+                }
+            }
+            for (Map.Entry<Integer, List<Marker>> entry : byLine.entrySet()) {
+                drawLine(entry.getKey(), entry.getValue());
+            }
+        }
+
+        /** Tint, a squiggle under each problem, and the first message (with a count of the rest) after the code. */
+        private void drawLine(int paragraph, List<Marker> lineMarkers) {
+            Optional<Bounds> lineOnScreen = area.getParagraphBoundsOnScreen(paragraph);
+            if (lineOnScreen.isEmpty()) {
+                return; // scrolled out of view
+            }
+            Bounds line = markLayer.screenToLocal(lineOnScreen.get());
+            boolean error = lineMarkers.stream().anyMatch(marker -> marker.error);
+            String kind = error ? "error" : "warning";
+            Rectangle tint = new Rectangle(0, line.getMinY(), markLayer.getWidth(), line.getHeight());
+            tint.getStyleClass().addAll("mark-line", kind);
+            markLayer.getChildren().add(tint);
+
+            String text = area.getParagraph(paragraph).getText();
+            int lineStart = area.getAbsolutePosition(paragraph, 0);
+            for (Marker marker : lineMarkers) {
+                int[] range = squiggleRange(text, marker.column);
+                if (range[1] > range[0]) {
+                    area.getCharacterBoundsOnScreen(lineStart + range[0], lineStart + range[1])
+                            .map(markLayer::screenToLocal)
+                            .ifPresent(chars -> markLayer.getChildren().add(squiggle(chars, marker.error)));
+                }
+            }
+
+            double codeEnd = text.isEmpty()
+                    ? line.getMinX()
+                    : area.getCharacterBoundsOnScreen(lineStart + text.length() - 1, lineStart + text.length())
+                            .map(markLayer::screenToLocal).map(Bounds::getMaxX).orElse(line.getMinX());
+            Marker shown = lineMarkers.stream().filter(marker -> marker.error == error).findFirst().orElseThrow();
+            String more = lineMarkers.size() > 1 ? "   +" + (lineMarkers.size() - 1) + " more" : "";
+            Label pill = new Label(shown.message + more, error ? Icons.error() : Icons.warning());
+            pill.getStyleClass().addAll("inline-diagnostic", kind);
+            markLayer.getChildren().add(pill);
+            pill.applyCss();
+            pill.autosize();
+            pill.relocate(codeEnd + 24, line.getMinY() + (line.getHeight() - pill.getHeight()) / 2);
+        }
+
+        /**
+         * The characters to underline: the word at the column, one character for punctuation, the last
+         * character when javac points past the end ("';' expected"), or the whole line without a column.
+         */
+        private static int[] squiggleRange(String text, int column) {
+            if (column < 0 || column > text.length()) {
+                int start = text.length() - text.stripLeading().length();
+                return new int[] {start, text.stripTrailing().length()};
+            }
+            if (column == text.length()) {
+                return new int[] {Math.max(0, column - 1), column};
+            }
+            int end = column;
+            while (end < text.length() && Character.isJavaIdentifierPart(text.charAt(end))) {
+                end++;
+            }
+            return new int[] {column, Math.max(end, column + 1)};
+        }
+
+        private static Polyline squiggle(Bounds chars, boolean error) {
+            double y = chars.getMaxY() - 1;
+            double left = chars.getMinX();
+            double right = Math.max(chars.getMaxX(), left + 6);
+            Polyline wave = new Polyline(left, y);
+            boolean up = true;
+            for (double x = left + 2; x <= right + 0.01; x += 2) {
+                wave.getPoints().addAll(x, up ? y - 2 : y);
+                up = !up;
+            }
+            wave.getStyleClass().addAll("squiggle", error ? "error" : "warning");
+            return wave;
         }
 
         /** Same text and undo history, new name. Colouring stays as it was opened (Java or plain). */

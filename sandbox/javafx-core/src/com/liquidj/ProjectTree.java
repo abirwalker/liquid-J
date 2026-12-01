@@ -71,9 +71,15 @@ final class ProjectTree {
             });
             return cell;
         });
+        // One click on a file opens it, as in Xcode. After a single click the tree keeps the focus,
+        // so the arrow keys still move through it; a double click leaves the focus in the editor.
         view.setOnMouseClicked(event -> {
-            if (event.getButton() == MouseButton.PRIMARY && event.getClickCount() == 2) {
-                openSelected(openFile);
+            if (event.getButton() != MouseButton.PRIMARY || !event.isStillSincePress() || !isOnRow(event)) {
+                return;
+            }
+            openSelected(openFile);
+            if (event.getClickCount() == 1) {
+                view.requestFocus();
             }
         });
         view.setOnKeyPressed(event -> {
@@ -296,6 +302,19 @@ final class ProjectTree {
         }
     }
 
+    /** True for a click on a filled row, false for empty space or a folder's expand arrow. */
+    private static boolean isOnRow(MouseEvent event) {
+        for (Node node = event.getPickResult().getIntersectedNode(); node != null; node = node.getParent()) {
+            if (node.getStyleClass().contains("tree-disclosure-node")) {
+                return false;
+            }
+            if (node instanceof TreeCell<?> cell) {
+                return !cell.isEmpty();
+            }
+        }
+        return false;
+    }
+
     private void openSelected(Consumer<Path> openFile) {
         TreeItem<Path> selected = view.getSelectionModel().getSelectedItem();
         if (selected != null && Files.isRegularFile(selected.getValue())) {
@@ -308,10 +327,9 @@ final class ProjectTree {
         return name == null ? path.toString() : name.toString();
     }
 
-    /** Hides dot-files and out/, which holds the IDE's own compiled classes. */
+    /** Shows what the build compiles from: no dot-files, no out/ (JavaRunner.isProjectFile). */
     private static boolean isShown(Path path) {
-        String name = displayName(path);
-        return !name.startsWith(".") && !(name.equals("out") && Files.isDirectory(path));
+        return JavaRunner.isProjectFile(path);
     }
 
     private static final class PathItem extends TreeItem<Path> {

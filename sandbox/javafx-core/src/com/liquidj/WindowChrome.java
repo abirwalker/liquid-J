@@ -20,6 +20,8 @@ import javafx.stage.Stage;
 final class WindowChrome {
 
     private static final double RESIZE_MARGIN = 6;
+    // A click on the title bar or toolbar with a little hand shake must not move (or un-maximize) the window.
+    private static final double DRAG_THRESHOLD = 4;
 
     private final Stage stage;
     private Rectangle2D restoreBounds;
@@ -27,7 +29,10 @@ final class WindowChrome {
 
     private double dragOffsetX;
     private double dragOffsetY;
+    private double pressScreenX;
+    private double pressScreenY;
     private boolean dragging;
+    private boolean moved;
 
     private Cursor resizeCursor = Cursor.DEFAULT;
     private boolean resizing;
@@ -67,6 +72,9 @@ final class WindowChrome {
                 return;
             }
             dragging = true;
+            moved = false;
+            pressScreenX = event.getScreenX();
+            pressScreenY = event.getScreenY();
             dragOffsetX = event.getScreenX() - stage.getX();
             dragOffsetY = event.getScreenY() - stage.getY();
         });
@@ -74,6 +82,10 @@ final class WindowChrome {
             if (!dragging) {
                 return;
             }
+            if (!moved && Math.hypot(event.getScreenX() - pressScreenX, event.getScreenY() - pressScreenY) < DRAG_THRESHOLD) {
+                return;
+            }
+            moved = true;
             if (maximized.get()) {
                 // Dragging a maximized window restores it under the pointer, as Windows does.
                 double ratio = dragOffsetX / stage.getWidth();
@@ -103,6 +115,9 @@ final class WindowChrome {
             }
         });
         scene.addEventFilter(MouseEvent.MOUSE_PRESSED, event -> {
+            // Decided from the press itself: the last mouse move can be stale (after a menu, a dialog or
+            // switching windows), and a stale edge would swallow clicks on buttons as resizes.
+            resizeCursor = maximized.get() ? Cursor.DEFAULT : edgeCursor(event.getSceneX(), event.getSceneY(), scene);
             if (resizeCursor == Cursor.DEFAULT || event.getButton() != MouseButton.PRIMARY) {
                 return;
             }

@@ -70,7 +70,7 @@ try {
 } finally {
     Pop-Location
 }
-$jar = Get-ChildItem (Join-Path $Root 'target') -Filter 'liquid-j-core-sandbox-*.jar' | Select-Object -First 1
+$jar = Get-ChildItem (Join-Path $Root 'target') -Filter 'liquid-j-*.jar' | Select-Object -First 1
 $AppInput = Join-Path $Dist 'input'
 if (Test-Path $AppInput) { Remove-Item -Recurse -Force $AppInput }
 New-Item -ItemType Directory $AppInput | Out-Null
@@ -99,7 +99,7 @@ if ($LASTEXITCODE -ne 0) { throw 'jlink failed' }
 # 5. The app folder: Liquid-J.exe with the runtime, then Git next to it in tools\git.
 $Image = Join-Path $Dist 'image'
 if (Test-Path $Image) { Remove-Item -Recurse -Force $Image }
-& (Join-Path $Jdk 'bin\jpackage.exe') --type app-image --name Liquid-J --app-version 0.1.0 `
+& (Join-Path $Jdk 'bin\jpackage.exe') --type app-image --name Liquid-J --app-version 1.0.0 `
     --input $AppInput --main-jar $jar.Name --main-class com.liquidj.LiquidJ `
     --runtime-image $Runtime --dest $Image `
     --java-options '-Dfile.encoding=UTF-8' `

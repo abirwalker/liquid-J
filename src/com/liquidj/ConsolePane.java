@@ -164,7 +164,7 @@ final class ConsolePane {
     private Node footer() {
         HBox segments = new HBox(
                 viewButton("All Output", View.ALL, viewToggles),
-                viewButton("Program", View.PROGRAM, viewToggles),
+                viewButton("Executable", View.PROGRAM, viewToggles),
                 viewButton("Build Log", View.BUILD, viewToggles));
         segments.getStyleClass().add("segmented");
         segments.setMaxHeight(Region.USE_PREF_SIZE);

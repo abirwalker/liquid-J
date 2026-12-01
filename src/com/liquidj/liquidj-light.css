@@ -1,0 +1,70 @@
+/* Light theme: near-white paper for the code on cool light grey chrome. Only redefines liquidj.css colors. */
+
+.root {
+    -lj-backdrop-top: #e6e9ee;
+    -lj-backdrop: #dadee5;
+    -lj-editor: #fbfbfc;
+    -lj-debug: #f4f5f7;
+    -lj-tab-strip: #fbfbfc;
+    -lj-chrome: #f0f2f5;
+    -lj-border: rgba(20, 28, 44, 0.10);
+    -lj-text: #1b1f27;
+    -lj-text-2: #3e4553;
+    -lj-text-3: #5d6574;
+    -lj-gutter: #737b89;
+    -lj-hover: rgba(20, 28, 44, 0.05);
+    -lj-pressed: rgba(20, 28, 44, 0.09);
+    -lj-accent: #1f5fd6;
+    -lj-accent-solid: #1f5fd6;
+    -lj-accent-solid-hover: #1a50b8;
+    -lj-row-selected: rgba(31, 95, 214, 0.13);
+    -lj-step: rgba(20, 28, 44, 0.06);
+    -lj-selection: rgba(31, 95, 214, 0.20);
+    -lj-active-line: rgba(20, 28, 44, 0.035);
+    -lj-ok: #166534;
+    -lj-error: #b91c1c;
+    -lj-warning: #854d0e;
+    -lj-java: #c2560c;
+    -lj-folder: #2f6fd8;
+    -lj-thumb: rgba(20, 28, 44, 0.18);
+    -lj-thumb-hover: rgba(20, 28, 44, 0.30);
+    -lj-glass: rgba(255, 255, 255, 0.62);
+    -lj-glass-hover: rgba(255, 255, 255, 0.92);
+    -lj-glass-rim: rgba(20, 28, 44, 0.10);
+    -lj-glass-shine: rgba(255, 255, 255, 0.90);
+    -lj-control-shadow: rgba(20, 28, 44, 0.10);
+    -lj-run: rgba(31, 95, 214, 0.12);
+    -lj-run-hover: rgba(31, 95, 214, 0.20);
+    -lj-selected-rim: rgba(31, 95, 214, 0.36);
+    -lj-seg-track: rgba(20, 28, 44, 0.05);
+    -lj-seg-active: #ffffff;
+    -lj-overlay: #fdfdfe;
+    -lj-overlay-rim: rgba(20, 28, 44, 0.12);
+    -lj-overlay-shine: rgba(255, 255, 255, 0.90);
+    -lj-overlay-shadow: rgba(20, 28, 44, 0.16);
+    -lj-error-line: rgba(185, 28, 28, 0.07);
+    -lj-error-pill: #f8e5e6;
+    -lj-error-rim: rgba(185, 28, 28, 0.32);
+    -lj-warning-line: rgba(133, 77, 14, 0.08);
+    -lj-warning-pill: #f6eed7;
+    -lj-warning-rim: rgba(133, 77, 14, 0.32);
+    -lj-find-match: rgba(217, 154, 8, 0.26);
+    -lj-find-current: rgba(217, 154, 8, 0.46);
+    -lj-find-current-rim: #854d0e;
+    -lj-card-rim: rgba(20, 28, 44, 0.09);
+    -lj-card-shine: rgba(255, 255, 255, 0.80);
+    -lj-card-shadow: rgba(20, 28, 44, 0.10);
+    -lj-diff-added-line: rgba(22, 163, 74, 0.10);
+    -lj-diff-added-gutter: rgba(22, 163, 74, 0.20);
+    -lj-diff-removed-line: rgba(220, 38, 38, 0.09);
+    -lj-diff-removed-gutter: rgba(220, 38, 38, 0.18);
+
+    /* Xcode Default (Light) syntax colors. */
+    -lj-syntax-keyword: #9b2393;
+    -lj-syntax-type: #0b4f79;
+    -lj-syntax-method: #326d74;
+    -lj-syntax-string: #b91c1c;
+    -lj-syntax-number: #1c00cf;
+    -lj-syntax-comment: #5d6b79;
+    -lj-syntax-annotation: #7c5803;
+}

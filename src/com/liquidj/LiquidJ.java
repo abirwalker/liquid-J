@@ -53,6 +53,7 @@ import javafx.scene.control.ToggleGroup;
 import javafx.scene.control.Tooltip;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyCombination;
+import javafx.scene.input.KeyEvent;
 import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
@@ -81,6 +82,7 @@ public final class LiquidJ extends Application {
     private static final String LAST_FOLDER_KEY = "lastFolder";
     private static final String RECENT_FOLDERS_KEY = "recentFolders";
     private static final String LIGHT_THEME_KEY = "lightTheme";
+    private static final String FONT_SIZE_KEY = "editorFontSize";
     private static final int MAX_RECENT = 6;
     private static final double SIDEBAR_WIDTH = 250;
     private static final double MIN_SIDEBAR_WIDTH = 190;
@@ -141,6 +143,9 @@ public final class LiquidJ extends Application {
         theme.lightProperty().set(prefs.getBoolean(LIGHT_THEME_KEY, false));
         theme.lightProperty().addListener((obs, old, light) -> prefs.putBoolean(LIGHT_THEME_KEY, light));
         editors = new EditorTabs(theme);
+        editors.setOnReformatAction(this::reformatActive);
+        editors.setFontSize(prefs.getDouble(FONT_SIZE_KEY, EditorTabs.DEFAULT_FONT_SIZE));
+        editors.fontSizeProperty().addListener((obs, old, size) -> prefs.putDouble(FONT_SIZE_KEY, size.doubleValue()));
         tree = new ProjectTree(editors::open);
         // Deleting a new file from Source Control goes through Files' own delete (confirm, Recycle Bin, close tabs).
         git = new GitPane(stage, theme, editors, file -> fileActions.delete(file), tree::refresh,
@@ -184,6 +189,37 @@ public final class LiquidJ extends Application {
         Scene scene = new Scene(root, Math.min(1280, screen.getWidth() - 40), Math.min(820, screen.getHeight() - 40));
         theme.attach(scene);
         chrome.enableResize(scene);
+        // Handle Ctrl++ (Shift+=), numpad +/-/0, and Reformat Code (Ctrl+Alt+L / Shift+Alt+F) reliably on Windows.
+        scene.addEventFilter(KeyEvent.KEY_PRESSED, event -> {
+            KeyCode code = event.getCode();
+            if (code == KeyCode.L && event.isShortcutDown() && event.isAltDown() && !event.isShiftDown()) {
+                if (!editors.noFileOpen().get()) {
+                    reformatActive();
+                    event.consume();
+                }
+                return;
+            }
+            if (code == KeyCode.F && event.isShiftDown() && event.isAltDown() && !event.isShortcutDown()) {
+                if (!editors.noFileOpen().get()) {
+                    reformatActive();
+                    event.consume();
+                }
+                return;
+            }
+            if (!event.isShortcutDown() || event.isAltDown()) {
+                return;
+            }
+            if (code == KeyCode.ADD || code == KeyCode.PLUS || (code == KeyCode.EQUALS && event.isShiftDown())) {
+                editors.zoomIn();
+                event.consume();
+            } else if (code == KeyCode.SUBTRACT) {
+                editors.zoomOut();
+                event.consume();
+            } else if (code == KeyCode.NUMPAD0) {
+                editors.resetZoom();
+                event.consume();
+            }
+        });
         stage.setScene(scene);
         stage.setMinWidth(900);
         stage.setMinHeight(560);
@@ -249,10 +285,42 @@ public final class LiquidJ extends Application {
 
         HBox left = ownShapeOnly(new HBox(8, sidebarControls, capsule(back, forward), name));
         left.setAlignment(Pos.CENTER_LEFT);
+
+        Label branchLabel = new Label();
+        branchLabel.getStyleClass().add("branch-label");
+        branchLabel.textProperty().bind(git.branchNameProperty());
+        HBox branchContent = new HBox(6, Icons.branch(), branchLabel, Icons.chevronDown());
+        branchContent.setAlignment(Pos.CENTER);
+        Button branchButton = new Button(null, branchContent);
+        branchButton.setId("toolbar-branch");
+        branchButton.getStyleClass().addAll("tool-button", "branch-button");
+        branchButton.setTooltip(tip("Switch or create Git branch"));
+        branchButton.setOnAction(event -> git.openBranchMenu(branchButton, () -> showNavigator(gitTab)));
+        HBox branchCapsule = capsule(branchButton);
+        branchCapsule.visibleProperty().bind(git.repositoryOpenProperty());
+        branchCapsule.managedProperty().bind(branchCapsule.visibleProperty());
+
+        Button toolbarAdd = toolButton(Icons.plus(), "New Java File (Ctrl+N)", this::newJavaFile);
+        toolbarAdd.getStyleClass().addAll("round", "toolbar-round");
+        ownShapeOnly(toolbarAdd);
+        toolbarAdd.disableProperty().bind(project.isNull());
+
+        Button findBtn = toolButton(Icons.search(), "Find in File (Ctrl+F)", () -> editors.find(false));
+        findBtn.disableProperty().bind(editors.noFileOpen());
+        Button formatBtn = toolButton(Icons.formatCode(), "Reformat Code (Ctrl+Alt+L / Shift+Alt+F)", this::reformatActive);
+        formatBtn.disableProperty().bind(editors.noFileOpen());
+        Button consoleBtn = toolButton(Icons.console(), "Toggle Console (Ctrl+J)", this::toggleConsole);
+        consoleBtn.disableProperty().bind(project.isNull());
+        HBox rightTools = capsule(findBtn, formatBtn, consoleBtn);
+
+        HBox right = ownShapeOnly(new HBox(8, branchCapsule, toolbarAdd, rightTools));
+        right.setAlignment(Pos.CENTER_RIGHT);
+
         // Picks on its own (transparent) background, so empty toolbar space still moves the window.
-        BorderPane bar = ownShapeOnly(new BorderPane(activityView(), null, null, null, left));
+        BorderPane bar = ownShapeOnly(new BorderPane(activityView(), null, right, null, left));
         bar.getStyleClass().add("toolbar");
         BorderPane.setAlignment(left, Pos.CENTER_LEFT);
+        BorderPane.setAlignment(right, Pos.CENTER_RIGHT);
         chrome.makeDragArea(bar);
         return bar;
     }
@@ -301,7 +369,7 @@ public final class LiquidJ extends Application {
                 item("Find Previous", "Shift+F3", editors::findPrevious, editors.noFileOpen()),
                 new SeparatorMenuItem(),
                 item("Toggle Comment", "Shortcut+Slash", editors::toggleComment, editors.noFileOpen()),
-                item("Reformat Code", "Shortcut+Alt+L", editors::reformat, editors.noFileOpen()),
+                item("Reformat Code", "Shortcut+Alt+L", this::reformatActive, editors.noFileOpen()),
                 new SeparatorMenuItem(),
                 item("Go to Line...", "Shortcut+G", editors::goToLine, editors.noFileOpen()));
         CheckMenuItem lightTheme = new CheckMenuItem("Light Theme");
@@ -317,6 +385,10 @@ public final class LiquidJ extends Application {
                 new SeparatorMenuItem(),
                 item("Back", "Alt+Left", editors::goBack, editors.canGoBackProperty().not()),
                 item("Forward", "Alt+Right", editors::goForward, editors.canGoForwardProperty().not()),
+                new SeparatorMenuItem(),
+                item("Zoom In", "Shortcut+Equals", editors::zoomIn, null),
+                item("Zoom Out", "Shortcut+Minus", editors::zoomOut, null),
+                item("Reset Zoom", "Shortcut+0", editors::resetZoom, null),
                 new SeparatorMenuItem(),
                 lightTheme);
         Menu run = new Menu("Run", null,
@@ -378,8 +450,8 @@ public final class LiquidJ extends Application {
 
         StackPane activity = ownShapeOnly(new StackPane(content, progress));
         activity.getStyleClass().add("activity");
-        activity.setMaxWidth(440);
-        activity.setMinWidth(240);
+        activity.setMaxWidth(540);
+        activity.setMinWidth(260);
         BorderPane.setAlignment(activity, Pos.CENTER);
         return activity;
     }
@@ -619,10 +691,23 @@ public final class LiquidJ extends Application {
         warnings.visibleProperty().bind(project.isNotNull());
 
         Label caret = new Label();
+        caret.getStyleClass().add("status-mono");
         caret.textProperty().bind(editors.caretProperty());
         Label lineEnding = new Label();
         lineEnding.textProperty().bind(editors.lineEndingProperty());
-        HBox fileInfo = new HBox(18, caret, new Label("Spaces: 4"), new Label("UTF-8"), lineEnding, new Label("Java"));
+        Button zoom = new Button();
+        zoom.setId("editor-zoom");
+        zoom.getStyleClass().addAll("issue-badge", "status-mono");
+        zoom.setTooltip(tip("Editor zoom (click or Ctrl+0 to reset)"));
+        zoom.textProperty().bind(Bindings.createStringBinding(
+                () -> Math.round(editors.fontSizeProperty().get() / EditorTabs.DEFAULT_FONT_SIZE * 100) + "%",
+                editors.fontSizeProperty()));
+        zoom.visibleProperty().bind(Bindings.createBooleanBinding(
+                () -> Math.abs(editors.fontSizeProperty().get() - EditorTabs.DEFAULT_FONT_SIZE) > 0.01,
+                editors.fontSizeProperty()));
+        zoom.managedProperty().bind(zoom.visibleProperty());
+        zoom.setOnAction(event -> editors.resetZoom());
+        HBox fileInfo = new HBox(18, caret, zoom, new Label("Spaces: 4"), new Label("UTF-8"), lineEnding, new Label("Java"));
         fileInfo.visibleProperty().bind(editors.noFileOpen().not());
         fileInfo.setAlignment(Pos.CENTER_RIGHT);
         Label jdk = new Label("JDK " + Runtime.version().feature());
@@ -1024,6 +1109,9 @@ public final class LiquidJ extends Application {
                 if (!issues.isEmpty()) {
                     showNavigator(issuesTab);
                 }
+                // Straight to the first error, so the student sees what to fix without hunting for it.
+                result.diagnostics().stream().filter(JavaRunner.Diagnostic::error).findFirst()
+                        .ifPresent(first -> editors.showProblem(first.file(), first.line(), first.column()));
             }
             case STOPPED -> {
                 console.append("\nStopped.\n", ConsolePane.Kind.NOTE);
@@ -1067,7 +1155,21 @@ public final class LiquidJ extends Application {
 
     /** The time the build ended, after the status, as Xcode shows it. Uses the system's time format. */
     private void showFinishTime() {
-        statusTime.setText(LocalTime.now().format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT)));
+        statusTime.setText("· Today at " + LocalTime.now().format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT)));
+    }
+
+    /** Formats the active editor (or selection) and reports the outcome in the Activity pill. */
+    private void reformatActive() {
+        int changed = editors.reformat();
+        if (changed < 0) {
+            return;
+        }
+        String file = editors.activeFile().map(p -> p.getFileName().toString()).orElse("file");
+        if (changed == 0) {
+            setStatus("Already formatted", "ok");
+        } else {
+            setStatus("Formatted " + file, "ok");
+        }
     }
 
     // ---------- Dialogs ----------
